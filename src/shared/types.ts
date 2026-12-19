@@ -128,3 +128,93 @@ export interface UndoResponse {
 	entityId: string;
 	action: string;
 }
+
+export interface KbDocument {
+	id: string;
+	docFamilyId: string;
+	versionOrdinal: number;
+	title: string;
+	filename: string;
+	mimeType: string;
+	sizeBytes: number;
+	r2Key: string;
+	contentHash: string;
+	chunkCount: number;
+	workflowId: string | null;
+	status: KbDocumentStatus;
+	errorCode: string | null;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface KbDocumentChunk {
+	id: string;
+	documentId: string;
+	chunkIndex: number;
+	content: string;
+	heading: string | null;
+	tokenEstimate: number;
+	status: "active" | "superseded" | "deleted";
+	createdAt: string;
+}
+
+export interface KbMemory {
+	id: string;
+	kind: KbMemoryKind;
+	content: string;
+	contentHash: string;
+	source: string;
+	supersedesId: string | null;
+	conflictWithId: string | null;
+	status: KbMemoryStatus;
+	expiresAt: string | null;
+	createdAt: string;
+	updatedAt: string;
+	lastUsedAt: string | null;
+}
+
+export interface KbUploadResponse {
+	document: KbDocument;
+	workflowId: string;
+	duplicate?: boolean;
+}
+
+export interface KbIngestEvent {
+	type:
+		| "step_started"
+		| "step_completed"
+		| "step_errored"
+		| "workflow_completed"
+		| "workflow_errored"
+		| "workflow_terminated";
+	step?: "extract" | "chunk" | "embed" | "finalize";
+	eventId: number;
+	errorCode?: string;
+}
+
+export interface KbSearchResult {
+	docs: Array<{
+		chunkId: string;
+		documentId: string;
+		title: string;
+		heading: string | null;
+		content: string;
+		score: number;
+	}>;
+	memories: Array<{
+		id: string;
+		kind: KbMemoryKind;
+		content: string;
+		source: string;
+		score: number;
+	}>;
+}
+
+export type MemoryConflictOutcome = "NOOP" | "ADD" | "SUPERSEDE" | "CONFLICT";
+
+export interface MemorySaveResponse {
+	outcome: MemoryConflictOutcome;
+	memory: KbMemory;
+	auditId?: string;
+	conflictCandidates?: KbMemory[];
+}

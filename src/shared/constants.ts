@@ -6,6 +6,7 @@ export type Locale = (typeof SUPPORTED_LOCALES)[number];
 
 export const EMBEDDING_MODEL = "@cf/google/embeddinggemma-2";
 export const EMBEDDING_DIMENSIONS = 768;
+export const DEFAULT_AI_GATEWAY_ID = "agentic-executive-gw";
 export const PRIMARY_CHAT_MODEL = "gemini-3.5-flash-lite";
 export const FALLBACK_CHAT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 export const FAST_TEXT_MODEL = "@cf/zai-org/glm-4.7-flash";

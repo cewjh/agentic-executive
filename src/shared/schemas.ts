@@ -223,3 +223,22 @@ export const UpdateTaskInputSchema = z
 		dueDate: DueDateInputSchema.optional(),
 	})
 	.refine((obj) => Object.keys(obj).length > 0, { message: "At least one field is required" });
+
+export const CreateMemoryInputSchema = z.object({
+	kind: KbMemoryKindSchema.default("fact"),
+	content: z.string().trim().min(1).max(2000),
+	source: z.string().trim().min(1).max(120).default("inspector"),
+	expiresAt: z.string().nullable().optional(),
+});
+
+export const UpdateMemoryInputSchema = z
+	.object({
+		kind: KbMemoryKindSchema.optional(),
+		content: z.string().trim().min(1).max(2000).optional(),
+		expiresAt: z.string().nullable().optional(),
+	})
+	.refine((obj) => Object.keys(obj).length > 0, { message: "At least one field is required" });
+
+export const ResolveConflictInputSchema = z.object({
+	resolution: z.enum(["replace_old", "keep_both", "cancel"]),
+});
