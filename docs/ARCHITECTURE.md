@@ -1,6 +1,6 @@
 # Architecture — Agentic Executive
 
-> Status: **Locked (Pre-Scaffold, Dec 2026)** · Companion docs: [`NOW.md`](./NOW.md) · [`INVARIANTS.md`](./INVARIANTS.md) · UI/UX design pending in `docs/DESIGN.md` (Milestone 2).
+> Status: **Locked (Pre-Scaffold, Dec 2026)** · Companion docs: [`NOW.md`](./NOW.md) · [`INVARIANTS.md`](./INVARIANTS.md) · Design & i18n spec: [`DESIGN.md`](./DESIGN.md).
 
 ## 1. System Overview
 
@@ -74,7 +74,7 @@ Pipeline: **Observe → Extract → Preview/Verify → Commit**
 ## 3. Technical Stack (Dec 2026 Verified)
 
 - **Hosting & Bundling:** Single Cloudflare Worker (`compatibility_date >= "2026-08-04"`, auto-enables `nodejs_compat` + `nodejs_compat_v2`, 64 MiB uncompressed bundle limit) + Workers Static Assets (`not_found_handling: "single-page-application"`, `run_worker_first: ["/api/*", "/agents/*"]`).
-- **Frontend:** **React 19 + Vite (`@cloudflare/vite-plugin`)** + Tailwind/shadcn-style handcrafted components (exact visual system deferred to `docs/DESIGN.md`).
+- **Frontend:** **React 19 + Vite (`@cloudflare/vite-plugin`)** + Tailwind v4 / handcrafted components (visual system & TR/EN i18n specified in [`DESIGN.md`](./DESIGN.md)).
 - **Backend / API:** **Hono** inside the single Worker alongside Durable Object exports.
 - **Agent Runtime & SDKs (Pin Exact Pre-1.0 Versions!):**
   - **Vercel AI SDK v7:** `ai@^7.1.15`, `@ai-sdk/google@^4`, `@ai-sdk/react@^4`.
@@ -155,6 +155,11 @@ Pipeline: **Observe → Extract → Preview/Verify → Commit**
 
 ## 8. Milestone Roadmap
 
-1. **M1 — Repo Harness & Architecture Bootstrap (Current):** Git hygiene, hooks, `AGENTS.md`, `docs/{NOW,ARCHITECTURE,INVARIANTS}.md`, `.agents/skills/*`, private GitHub repo.
-2. **M2 — UI/UX Research, Visual Mockups & `docs/DESIGN.md`:** Intentional anti-AI-slop visual direction, layout/component mockups approved by user, design tokens & specs.
-3. **M3+ — Zero-History Implementation Plans & Build:** Scaffold, Workspace Hub, Knowledge Hub + Workflows, Agent Core + HITL + GenUI, Web Research, Observability/Evals/CI, and live E2E ship.
+1. **M1 — Repo Harness & Architecture Bootstrap (Complete):** Git hygiene, hooks, `AGENTS.md`, `docs/{NOW,ARCHITECTURE,INVARIANTS}.md`, `.agents/skills/*`, private GitHub repo.
+2. **M2 — UI/UX Design System & TR/EN i18n Spec (Complete):** Nordic Slate Light + Obsidian Command Dark, Precision Teal accent, `Geist` + `Geist Mono`, Layout A, deterministic Workload/Overdue math, and `Paraglide JS v3.5.1` in [`DESIGN.md`](./DESIGN.md).
+3. **M3 — Zero-History Implementation Plans & Build (Planned under `docs/plans/active/`):**
+   - `003-scaffold-and-foundation.md` — Scaffold, `src/shared/`, D1+FTS5 schema & seed, CI foundation
+   - `004-workspace-hub-and-marketplace.md` — OKLCH shell, `LocaleProvider`, `ExecutivePlugin` registry, Marketplace & Workspace Hub
+   - `005-knowledge-hub-and-workflows.md` — R2 uploads, `KnowledgeIngestWorkflow` + SSE, dual Vectorize RRF, 4-step conflict detection & KB Inspector
+   - `006-agent-core-hitl-and-genui.md` — `AIChatAgent` DO, `createAI`, 10 tools, deterministic 4-tier HITL, live traces & Executive Chat UI
+   - `007-observability-evals-and-live-ship.md` — Langfuse JS v6 / `langfuse-lite`, TS Experiments, Promptfoo red-team, Playwright/`axe-core` E2E & live deploy
