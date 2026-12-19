@@ -4,6 +4,7 @@ dist/
 .vite/
 coverage/
 *.tsbuildinfo
+src/client/paraglide/
 
 # Environment & secrets
 .env

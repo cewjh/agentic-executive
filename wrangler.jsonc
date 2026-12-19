@@ -1,0 +1,65 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "agentic-executive",
+	"main": "./src/worker/index.ts",
+	"compatibility_date": "2026-12-18",
+	"compatibility_flags": ["nodejs_compat"],
+	"upload_source_maps": true,
+	"assets": {
+		"not_found_handling": "single-page-application",
+		"run_worker_first": ["/api/*", "/agents/*"],
+		"binding": "ASSETS"
+	},
+	"ai": {
+		"binding": "AI"
+	},
+	"vars": {
+		"ENVIRONMENT": "production",
+		"AI_GATEWAY_ID": "agentic-executive-gw"
+	},
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "ExecutiveChatAgent",
+				"class_name": "ExecutiveChatAgent"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["ExecutiveChatAgent"]
+		}
+	],
+	"workflows": [
+		{
+			"name": "kb-ingest-workflow",
+			"binding": "KB_INGEST_WORKFLOW",
+			"class_name": "KnowledgeIngestWorkflow"
+		}
+	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "agentic-executive-db",
+			"database_id": "00000000-0000-0000-0000-000000000000",
+			"migrations_dir": "migrations"
+		}
+	],
+	"r2_buckets": [
+		{
+			"binding": "KB_BUCKET",
+			"bucket_name": "agentic-executive-kb"
+		}
+	],
+	"vectorize": [
+		{
+			"binding": "KB_DOCS_INDEX",
+			"index_name": "kb-docs"
+		},
+		{
+			"binding": "KB_MEMORIES_INDEX",
+			"index_name": "kb-memories"
+		}
+	]
+}

@@ -1,0 +1,18 @@
+{
+	"$schema": "https://inlang.com/schema/inlang-message-format",
+	"app_name": "Agentic Executive",
+	"app_tagline": "Çok modlu yönetici çalışma alanı",
+	"health_checking": "Sistem durumu kontrol ediliyor…",
+	"health_ok": "Sistem çalışıyor",
+	"health_error": "Sunucuya ulaşılamadı",
+	"skill_morning_brief_title": "Sabah Yönetici Özeti",
+	"skill_morning_brief_prompt": "Gecikmiş P0 görevleri, ekip iş yükü darboğazlarını ve bilgi merkezindeki son güncellemeleri kısaca özetle.",
+	"skill_overdue_triage_title": "Geciken P0 Triage",
+	"skill_overdue_triage_prompt": "Tüm gecikmiş P0 görevleri bul ve ekip kapasitesine göre dengeli yeniden atama planı öner.",
+	"skill_rebalance_title": "Ekip İş Yükünü Dengele…",
+	"skill_rebalance_prompt": "[ekip üyesi] iş yükünü incele ve %100 kapasite üzerindeki görevleri %75 altındaki kişilere aktar.",
+	"skill_kb_recall_title": "Politika ve Karar Ara…",
+	"skill_kb_recall_prompt": "Bilgi Merkezinde [konu] hakkında arama yap ve aktif kuralları kaynaklarıyla özetle.",
+	"skill_web_brief_title": "Dış Rakip Araştırması…",
+	"skill_web_brief_prompt": "Web'de [şirket veya konu] hakkında araştırma yap ve bulguları bilgi merkezimizle karşılaştır."
+}

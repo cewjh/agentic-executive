@@ -1,0 +1,120 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+	"files": {
+		"includes": [
+			"**",
+			"!**/*.md",
+			"!**/node_modules",
+			"!**/dist",
+			"!**/.wrangler",
+			"!**/src/client/paraglide",
+			"!**/worker-configuration.d.ts",
+			"!**/coverage",
+			"!**/package-lock.json",
+			"!**/project.inlang"
+		]
+	},
+	"formatter": {
+		"enabled": true,
+		"indentStyle": "tab",
+		"lineWidth": 100
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended"
+		}
+	},
+	"overrides": [
+		{
+			"includes": ["src/shared/**/*.ts"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"react",
+											"react-*",
+											"hono",
+											"hono/*",
+											"cloudflare:*",
+											"agents",
+											"agents/*",
+											"@cloudflare/*",
+											"@langfuse/*",
+											"../worker/*",
+											"../../worker/*",
+											"../client/*",
+											"../../client/*"
+										],
+										"message": "src/shared must remain pure TypeScript with zero UI, Hono, or Worker imports."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["src/client/**/*.ts", "src/client/**/*.tsx"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"cloudflare:*",
+											"hono",
+											"hono/*",
+											"../worker/*",
+											"../../worker/*",
+											"../../../worker/*",
+											"../plugins/*",
+											"../../plugins/*",
+											"../../../plugins/*"
+										],
+										"message": "src/client must communicate via HTTP/WebSocket API and src/shared types only."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		},
+		{
+			"includes": ["src/worker/**/*.ts", "src/plugins/**/*.ts", "tests/worker/**/*.ts"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": [
+											"@opentelemetry/sdk-node",
+											"@cloudflare/vitest-pool-workers",
+											"../client/*",
+											"../../client/*",
+											"../../../client/*"
+										],
+										"message": "Forbidden Worker/test import: never use NodeSDK, legacy vitest-pool-workers, or client imports."
+									}
+								]
+							}
+						}
+					}
+				}
+			}
+		}
+	]
+}

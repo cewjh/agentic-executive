@@ -1,0 +1,18 @@
+{
+	"$schema": "https://inlang.com/schema/inlang-message-format",
+	"app_name": "Agentic Executive",
+	"app_tagline": "Multimodal executive workspace",
+	"health_checking": "Checking backend status…",
+	"health_ok": "System operational",
+	"health_error": "Backend unreachable",
+	"skill_morning_brief_title": "Morning Executive Brief",
+	"skill_morning_brief_prompt": "Give me a concise morning briefing of overdue P0 tasks, team workload bottlenecks, and key recent knowledge updates.",
+	"skill_overdue_triage_title": "Overdue P0 Triage",
+	"skill_overdue_triage_prompt": "Identify all overdue P0 tasks and propose balanced reassignments based on team capacity.",
+	"skill_rebalance_title": "Rebalance Team Workload…",
+	"skill_rebalance_prompt": "Review workload for [team member] and move tasks above 100% capacity to members below 75%.",
+	"skill_kb_recall_title": "Recall Policy & Decisions…",
+	"skill_kb_recall_prompt": "Search our Knowledge Hub for [topic] and summarize the active rules with citations.",
+	"skill_web_brief_title": "External Competitor Check…",
+	"skill_web_brief_prompt": "Search the web for [company or topic] and compare findings against our active knowledge base."
+}
