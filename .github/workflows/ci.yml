@@ -17,13 +17,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run i18n:compile
       - run: npm run verify:fast
       - run: npm run build
 
   deploy:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: verify
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -35,12 +37,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Skip deploy when Cloudflare token is not configured
+      - name: Skip deploy when Cloudflare credentials are not configured
         id: check
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "CLOUDFLARE_API_TOKEN not set; skipping remote migrate and deploy."
+            echo "CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID not set; skipping remote migrate and deploy."
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi

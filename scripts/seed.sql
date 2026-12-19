@@ -1,6 +1,6 @@
 -- seed.sql — Idempotent demo seed using relative dates from execution day.
 -- Deniz: 46h/40h = 115% (2 overdue P0 tasks: ENG-42, ENG-47)
--- Elif:  25h/40h = 62%
+-- Elif:  25h/40h = 63%
 -- Mert:  22h/40h = 55%
 -- Selin: 31h/40h = 78%
 

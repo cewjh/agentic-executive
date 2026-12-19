@@ -24,7 +24,8 @@ export function App() {
 		};
 	}, []);
 
-	const statusText = error ? m.health_error() : health?.ok ? m.health_ok() : m.health_checking();
+	const isError = error || (health !== null && !health.ok);
+	const statusText = isError ? m.health_error() : health?.ok ? m.health_ok() : m.health_checking();
 
 	return (
 		<main className="flex min-h-screen items-center justify-center p-6">
@@ -48,7 +49,7 @@ export function App() {
 							aria-hidden="true"
 							className="h-2 w-2 rounded-full"
 							style={{
-								backgroundColor: error
+								backgroundColor: isError
 									? "var(--status-danger)"
 									: health?.ok
 										? "var(--status-safe)"

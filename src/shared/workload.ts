@@ -22,7 +22,7 @@ export function isTaskOverdue(
 ): boolean {
 	if (task.dueDate === null) return false;
 	if (!isActiveStatus(task.status)) return false;
-	return task.dueDate < todayISO;
+	return task.dueDate.slice(0, 10) < todayISO.slice(0, 10);
 }
 
 export function getDaysOverdue(
@@ -55,7 +55,9 @@ export function computeMemberWorkload(
 	tasks: readonly TaskWorkloadInput[],
 	todayISO: string = getTodayUtcISO(),
 ): MemberWorkload {
-	const safeCapacity = Math.max(1, user.weeklyCapacityHours);
+	const safeCapacity = Number.isFinite(user.weeklyCapacityHours)
+		? Math.max(1, user.weeklyCapacityHours)
+		: 1;
 	let activeHours = 0;
 	let activeTaskCount = 0;
 	let overdueCount = 0;

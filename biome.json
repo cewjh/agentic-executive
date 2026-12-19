@@ -38,18 +38,29 @@
 									{
 										"group": [
 											"react",
+											"react/**",
+											"react-dom",
+											"react-dom/**",
 											"react-*",
 											"hono",
-											"hono/*",
+											"hono/**",
 											"cloudflare:*",
 											"agents",
-											"agents/*",
-											"@cloudflare/*",
-											"@langfuse/*",
-											"../worker/*",
-											"../../worker/*",
-											"../client/*",
-											"../../client/*"
+											"agents/**",
+											"@cloudflare/**",
+											"@langfuse/**",
+											"../worker/**",
+											"../../worker/**",
+											"../../../worker/**",
+											"**/worker/**",
+											"../client/**",
+											"../../client/**",
+											"../../../client/**",
+											"**/client/**",
+											"../plugins/**",
+											"../../plugins/**",
+											"../../../plugins/**",
+											"**/plugins/**"
 										],
 										"message": "src/shared must remain pure TypeScript with zero UI, Hono, or Worker imports."
 									}
@@ -73,13 +84,17 @@
 										"group": [
 											"cloudflare:*",
 											"hono",
-											"hono/*",
-											"../worker/*",
-											"../../worker/*",
-											"../../../worker/*",
-											"../plugins/*",
-											"../../plugins/*",
-											"../../../plugins/*"
+											"hono/**",
+											"../worker/**",
+											"../../worker/**",
+											"../../../worker/**",
+											"../../../../worker/**",
+											"**/src/worker/**",
+											"../plugins/**",
+											"../../plugins/**",
+											"../../../plugins/**",
+											"../../../../plugins/**",
+											"**/src/plugins/**"
 										],
 										"message": "src/client must communicate via HTTP/WebSocket API and src/shared types only."
 									}
@@ -102,10 +117,14 @@
 									{
 										"group": [
 											"@opentelemetry/sdk-node",
+											"@opentelemetry/sdk-node/**",
 											"@cloudflare/vitest-pool-workers",
-											"../client/*",
-											"../../client/*",
-											"../../../client/*"
+											"@cloudflare/vitest-pool-workers/**",
+											"../client/**",
+											"../../client/**",
+											"../../../client/**",
+											"../../../../client/**",
+											"**/src/client/**"
 										],
 										"message": "Forbidden Worker/test import: never use NodeSDK, legacy vitest-pool-workers, or client imports."
 									}

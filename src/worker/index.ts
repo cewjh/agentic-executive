@@ -7,12 +7,26 @@ import { KnowledgeIngestWorkflow } from "./workflows/kb-ingest-workflow";
 const app = new Hono<{ Bindings: Env }>();
 
 app.get("/api/health", async (c) => {
-	const dbOk = await checkDatabaseHealth(c.env.DB);
-	return c.json({
-		ok: dbOk,
-		env: c.env.ENVIRONMENT ?? "local",
-		db: dbOk,
-	});
+	try {
+		const dbOk = await checkDatabaseHealth(c.env.DB);
+		return c.json(
+			{
+				ok: dbOk,
+				env: c.env.ENVIRONMENT,
+				db: dbOk,
+			},
+			dbOk ? 200 : 503,
+		);
+	} catch {
+		return c.json(
+			{
+				ok: false,
+				env: c.env.ENVIRONMENT,
+				db: false,
+			},
+			503,
+		);
+	}
 });
 
 app.all("/agents/*", async (c) => {

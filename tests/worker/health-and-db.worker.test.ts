@@ -3,9 +3,6 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
 import { computeMemberWorkload, getTodayUtcISO } from "../../src/shared/workload";
 import { seedDemoData } from "../../src/worker/db/seed";
-import type { AppEnv } from "../../src/worker/env";
-
-const typedEnv = env as unknown as AppEnv;
 
 async function execStatements(db: D1Database, sql: string) {
 	const cleaned = sql
@@ -23,20 +20,20 @@ async function execStatements(db: D1Database, sql: string) {
 
 describe("Worker health endpoint & D1 schema/seed", () => {
 	beforeAll(async () => {
-		await execStatements(typedEnv.DB, schemaSql);
+		await execStatements(env.DB, schemaSql);
 	});
 
 	beforeEach(async () => {
-		await typedEnv.DB.batch([
-			typedEnv.DB.prepare("DELETE FROM audit_actions"),
-			typedEnv.DB.prepare("DELETE FROM kb_memories_fts"),
-			typedEnv.DB.prepare("DELETE FROM kb_memories"),
-			typedEnv.DB.prepare("DELETE FROM kb_document_chunks_fts"),
-			typedEnv.DB.prepare("DELETE FROM kb_document_chunks"),
-			typedEnv.DB.prepare("DELETE FROM kb_documents"),
-			typedEnv.DB.prepare("DELETE FROM tasks"),
-			typedEnv.DB.prepare("DELETE FROM users"),
-			typedEnv.DB.prepare("DELETE FROM installed_plugins"),
+		await env.DB.batch([
+			env.DB.prepare("DELETE FROM audit_actions"),
+			env.DB.prepare("DELETE FROM kb_memories_fts"),
+			env.DB.prepare("DELETE FROM kb_memories"),
+			env.DB.prepare("DELETE FROM kb_document_chunks_fts"),
+			env.DB.prepare("DELETE FROM kb_document_chunks"),
+			env.DB.prepare("DELETE FROM kb_documents"),
+			env.DB.prepare("DELETE FROM tasks"),
+			env.DB.prepare("DELETE FROM users"),
+			env.DB.prepare("DELETE FROM installed_plugins"),
 		]);
 	});
 
@@ -53,20 +50,20 @@ describe("Worker health endpoint & D1 schema/seed", () => {
 		const fixedNow = new Date("2026-12-19T12:00:00Z");
 		const todayISO = getTodayUtcISO(fixedNow);
 
-		await seedDemoData(typedEnv.DB, fixedNow);
-		await seedDemoData(typedEnv.DB, fixedNow);
+		await seedDemoData(env.DB, fixedNow);
+		await seedDemoData(env.DB, fixedNow);
 
-		const users = await typedEnv.DB.prepare(
+		const users = await env.DB.prepare(
 			"SELECT id, weekly_capacity_hours AS weeklyCapacityHours FROM users WHERE status = 'active'",
 		).all<{ id: string; weeklyCapacityHours: number }>();
 		expect(users.results).toHaveLength(4);
 
-		const plugins = await typedEnv.DB.prepare(
+		const plugins = await env.DB.prepare(
 			"SELECT COUNT(*) AS count FROM installed_plugins WHERE enabled = 1",
 		).first<{ count: number }>();
 		expect(plugins?.count).toBe(3);
 
-		const tasks = await typedEnv.DB.prepare(
+		const tasks = await env.DB.prepare(
 			`SELECT assignee_id AS assigneeId, status, priority,
 			        estimated_hours AS estimatedHours, due_date AS dueDate, record_state AS recordState
 			 FROM tasks WHERE record_state = 'active'`,
