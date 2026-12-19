@@ -4,17 +4,27 @@ import { createWorkerTelemetry } from "../../src/worker/observability/langfuse";
 import langfuseSource from "../../src/worker/observability/langfuse.ts?raw";
 
 describe("Langfuse JS v6 Worker Telemetry", () => {
-	it("returns a safe no-op when LANGFUSE keys are absent", async () => {
-		const telemetry = createWorkerTelemetry({});
-		expect(telemetry.enabled).toBe(false);
-		expect(telemetry.tracer).toBeNull();
-		expect(telemetry.integration).toBeNull();
-		expect(telemetry.startSpan("test")).toBeNull();
-		await expect(telemetry.flush()).resolves.toBeUndefined();
-		expect(telemetry.withAttributes({ sessionId: "s1" }, () => 42)).toBe(42);
+	it("returns a safe no-op when LANGFUSE keys are absent or privacyMode is zdr", async () => {
+		const missing = createWorkerTelemetry({});
+		expect(missing.enabled).toBe(false);
+		expect(missing.tracer).toBeNull();
+		expect(missing.integration).toBeNull();
+		expect(missing.startSpan("test")).toBeNull();
+		await expect(missing.flush()).resolves.toBeUndefined();
+		expect(missing.withAttributes({ sessionId: "s1" }, () => 42)).toBe(42);
+
+		const zdr = createWorkerTelemetry(
+			{
+				LANGFUSE_PUBLIC_KEY: "pk-test",
+				LANGFUSE_SECRET_KEY: "sk-test",
+			},
+			{ privacyMode: "zdr" },
+		);
+		expect(zdr.enabled).toBe(false);
+		expect(zdr.tracer).toBeNull();
 	});
 
-	it("exports spans immediately via BasicTracerProvider + fetch OTLP/JSON and flushes via waitUntil", async () => {
+	it("exports spans immediately via BasicTracerProvider + fetch OTLP/JSON preserving scope and headers", async () => {
 		const calls: Array<{ url: string; init?: RequestInit }> = [];
 		const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
 			calls.push({ url: String(input), init });
@@ -53,10 +63,43 @@ describe("Langfuse JS v6 Worker Telemetry", () => {
 		const headers = req?.init?.headers as Record<string, string>;
 		expect(headers.Authorization).toBe(`Basic ${btoa("pk-test-123:sk-test-456")}`);
 		expect(headers["x-langfuse-ingestion-version"]).toBe("4");
+		expect(headers["x-langfuse-public-key"]).toBe("pk-test-123");
+		expect(headers["x-langfuse-sdk-name"]).toBe("langfuse-js");
 		const body = JSON.parse(String(req?.init?.body)) as {
-			resourceSpans: Array<{ scopeSpans: Array<{ spans: Array<{ name: string }> }> }>;
+			resourceSpans: Array<{
+				scopeSpans: Array<{
+					scope: { name: string; version: string };
+					spans: Array<{ name: string }>;
+				}>;
+			}>;
 		};
+		expect(body.resourceSpans[0]?.scopeSpans[0]?.scope.name).toBe("agentic-executive");
 		expect(body.resourceSpans[0]?.scopeSpans[0]?.spans[0]?.name).toBe("gen_ai.chat");
+	});
+
+	it("handles non-OK OTLP export responses gracefully without throwing", async () => {
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const fetchMock = vi.fn(
+			async () => new Response("rate limited", { status: 429 }),
+		) as unknown as typeof fetch;
+
+		const telemetry = createWorkerTelemetry(
+			{
+				LANGFUSE_PUBLIC_KEY: "pk-test-123",
+				LANGFUSE_SECRET_KEY: "sk-test-456",
+				LANGFUSE_BASE_URL: "http://localhost:3000",
+			},
+			{ fetchImpl: fetchMock },
+		);
+		const span = telemetry.startSpan("gen_ai.chat", {
+			"langfuse.observation.type": "generation",
+			"gen_ai.request.model": "gemini-3.5-flash-lite",
+		});
+		span?.end();
+		await expect(telemetry.flush()).resolves.toBeUndefined();
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(warnSpy).toHaveBeenCalled();
+		warnSpy.mockRestore();
 	});
 
 	it("never imports @opentelemetry/sdk-node (NodeSDK) in Worker telemetry code", () => {

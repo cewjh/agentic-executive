@@ -7,6 +7,8 @@ on:
       - "src/worker/agent/**"
       - "src/worker/kb/**"
       - "src/shared/workload.ts"
+      - "src/shared/constants.ts"
+      - "src/plugins/**"
       - "evals/**"
 
 permissions:

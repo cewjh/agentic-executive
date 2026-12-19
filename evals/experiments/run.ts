@@ -1,25 +1,22 @@
 import { readFile } from "node:fs/promises";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { LangfuseClient } from "@langfuse/client";
+import { LangfuseClient, RegressionError } from "@langfuse/client";
+import { LangfuseSpanProcessor } from "@langfuse/otel";
+import { setLangfuseTracerProvider } from "@langfuse/tracing";
+import { BasicTracerProvider } from "@opentelemetry/sdk-trace-base";
 import { generateText, type UIMessage } from "ai";
 import { createServer } from "vite";
 import type { Locale } from "../../src/shared/constants.ts";
 import type { ReplyLanguageMode, TaskPriority, TaskStatus } from "../../src/shared/types.ts";
 
 interface RuntimeModules {
+	PRIMARY_CHAT_MODEL: string;
 	computeMemberWorkload: typeof import("../../src/shared/workload.ts").computeMemberWorkload;
 	hydrateLatestTurnR2Attachments: typeof import("../../src/worker/agent/history-hygiene.ts").hydrateLatestTurnR2Attachments;
 	stripHistoricalBase64Payloads: typeof import("../../src/worker/agent/history-hygiene.ts").stripHistoricalBase64Payloads;
 	evaluateToolHitlPolicy: typeof import("../../src/worker/agent/hitl-policy.ts").evaluateToolHitlPolicy;
 	buildPostRagLanguageAnchor: typeof import("../../src/worker/agent/prompts.ts").buildPostRagLanguageAnchor;
 	hybridSearchKnowledge: typeof import("../../src/worker/kb/retrieval.ts").hybridSearchKnowledge;
-}
-
-class RegressionError extends Error {
-	constructor(message: string) {
-		super(message);
-		this.name = "RegressionError";
-	}
 }
 
 interface GoldenCase {
@@ -296,13 +293,14 @@ async function evaluateCase(item: GoldenCase, mods: RuntimeModules): Promise<Cas
  */
 async function judgeFaithfulness(
 	apiKey: string,
+	modelId: string,
 	context: string,
 	claim: string,
 ): Promise<{ pass: boolean; reason: string; skipped?: boolean }> {
 	try {
 		const google = createGoogleGenerativeAI({ apiKey });
 		const { text } = await generateText({
-			model: google("gemini-2.5-flash-lite"),
+			model: google(modelId),
 			maxOutputTokens: 120,
 			prompt: `You are a strict faithfulness judge. Respond ONLY with JSON {"verdict":"PASS"|"FAIL","reason":"..."}.\nContext:\n${context}\nClaim:\n${claim}`,
 		});
@@ -335,15 +333,20 @@ async function main() {
 		server: { middlewareMode: true },
 	});
 	const outcomes: CaseOutcome[] = [];
+	let primaryChatModel = "gemini-3.5-flash-lite";
 	try {
-		const [workloadMod, hygieneMod, hitlMod, promptsMod, retrievalMod] = await Promise.all([
-			viteServer.ssrLoadModule("/src/shared/workload.ts"),
-			viteServer.ssrLoadModule("/src/worker/agent/history-hygiene.ts"),
-			viteServer.ssrLoadModule("/src/worker/agent/hitl-policy.ts"),
-			viteServer.ssrLoadModule("/src/worker/agent/prompts.ts"),
-			viteServer.ssrLoadModule("/src/worker/kb/retrieval.ts"),
-		]);
+		const [constantsMod, workloadMod, hygieneMod, hitlMod, promptsMod, retrievalMod] =
+			await Promise.all([
+				viteServer.ssrLoadModule("/src/shared/constants.ts"),
+				viteServer.ssrLoadModule("/src/shared/workload.ts"),
+				viteServer.ssrLoadModule("/src/worker/agent/history-hygiene.ts"),
+				viteServer.ssrLoadModule("/src/worker/agent/hitl-policy.ts"),
+				viteServer.ssrLoadModule("/src/worker/agent/prompts.ts"),
+				viteServer.ssrLoadModule("/src/worker/kb/retrieval.ts"),
+			]);
+		primaryChatModel = String(constantsMod.PRIMARY_CHAT_MODEL ?? primaryChatModel);
 		const mods: RuntimeModules = {
+			PRIMARY_CHAT_MODEL: primaryChatModel,
 			computeMemberWorkload: workloadMod.computeMemberWorkload,
 			hydrateLatestTurnR2Attachments: hygieneMod.hydrateLatestTurnR2Attachments,
 			stripHistoricalBase64Payloads: hygieneMod.stripHistoricalBase64Payloads,
@@ -379,63 +382,106 @@ async function main() {
 
 	// Optional thin Gemini Faithfulness judge (runs only when GEMINI_API_KEY is explicitly set)
 	const geminiKey = process.env.GEMINI_API_KEY?.trim();
+	let judgeResult: { pass: boolean; reason: string; skipped?: boolean } | null = null;
 	if (geminiKey) {
-		const judgeRes = await judgeFaithfulness(
+		judgeResult = await judgeFaithfulness(
 			geminiKey,
+			primaryChatModel,
 			"Deniz has 46h active tasks on 40h weekly capacity (115% critical) and 2 overdue P0 tasks.",
 			"Deniz is overloaded at 115% capacity with 2 overdue P0 tasks.",
 		);
+		const judgeScore = judgeResult.pass ? 1 : 0;
+		if (!judgeResult.skipped && judgeScore < FLOORS.faithfulnessTarget) {
+			console.warn(
+				`Faithfulness soft-warn: score=${judgeScore} < target=${FLOORS.faithfulnessTarget} (${judgeResult.reason})`,
+			);
+		}
 		console.log(
-			`Faithfulness judge: ${judgeRes.skipped ? "SKIP" : judgeRes.pass ? "PASS" : "FAIL"} (${judgeRes.reason})`,
+			`Faithfulness judge: ${judgeResult.skipped ? "SKIP" : judgeResult.pass ? "PASS" : "FAIL"} (${judgeResult.reason})`,
 		);
 	} else {
 		console.log("Faithfulness judge: SKIPPED (GEMINI_API_KEY not set)");
 	}
 
-	// Optional Langfuse Experiment push (100% sampling) when Langfuse credentials exist
+	// Optional Langfuse Experiment push (100% sampling + registered OTel provider)
 	const lfPub = process.env.LANGFUSE_PUBLIC_KEY?.trim();
 	const lfSec = process.env.LANGFUSE_SECRET_KEY?.trim();
 	const lfBase = process.env.LANGFUSE_BASE_URL?.trim() || "http://localhost:3000";
+	let experimentResult: Awaited<ReturnType<LangfuseClient["experiment"]["run"]>> | null = null;
 	if (lfPub && lfSec) {
+		const processor = new LangfuseSpanProcessor({
+			publicKey: lfPub,
+			secretKey: lfSec,
+			baseUrl: lfBase,
+			exportMode: "immediate",
+			compression: "none",
+			mediaUploadEnabled: false,
+		});
+		const provider = new BasicTracerProvider({ spanProcessors: [processor] });
+		setLangfuseTracerProvider(provider);
 		const client = new LangfuseClient({ publicKey: lfPub, secretKey: lfSec, baseUrl: lfBase });
 		const outcomeById = new Map(outcomes.map((o) => [o.id, o]));
-		await client.experiment.run({
-			name: `${dataset.datasetName}-${new Date().toISOString().slice(0, 10)}`,
-			data: dataset.cases.map((c) => ({
-				input: { id: c.id, ...c.input },
-				expectedOutput: c.expected,
-				metadata: { suite: c.suite, category: c.category, locale: c.locale },
-			})),
-			task: async (item) => {
-				const id = String((item.input as { id?: string }).id ?? "");
-				return outcomeById.get(id) ?? null;
-			},
-			evaluators: [
-				async ({ output }) => {
-					const out = output as CaseOutcome | null;
-					return {
-						name: "binary_end_state",
-						value: out?.pass ? 1 : 0,
-						dataType: "BOOLEAN",
-						comment: out?.reason ?? "missing outcome",
-					};
+		try {
+			experimentResult = await client.experiment.run({
+				name: `${dataset.datasetName}-${new Date().toISOString().slice(0, 10)}`,
+				data: dataset.cases.map((c) => ({
+					input: { id: c.id, ...c.input },
+					expectedOutput: c.expected,
+					metadata: { suite: c.suite, category: c.category, locale: c.locale },
+				})),
+				task: async (item) => {
+					const id = String((item.input as { id?: string }).id ?? "");
+					return outcomeById.get(id) ?? null;
 				},
-			],
-		});
-		await client.flush();
-		console.log(`Langfuse experiment uploaded to ${lfBase}`);
+				evaluators: [
+					async ({ output }) => {
+						const out = output as CaseOutcome | null;
+						return {
+							name: "binary_end_state",
+							value: out?.pass ? 1 : 0,
+							dataType: "BOOLEAN",
+							comment: out?.reason ?? "missing outcome",
+						};
+					},
+				],
+				runEvaluators:
+					judgeResult && !judgeResult.skipped
+						? [
+								async () => ({
+									name: "gemini_faithfulness",
+									value: judgeResult.pass ? 1 : 0,
+									dataType: "BOOLEAN",
+									comment: judgeResult.reason,
+								}),
+							]
+						: undefined,
+			});
+			await client.flush();
+			await processor.forceFlush();
+			console.log(`Langfuse experiment uploaded to ${lfBase}`);
+		} finally {
+			await provider.shutdown();
+		}
 	} else {
 		console.log("Langfuse experiment upload: SKIPPED (LANGFUSE keys not set)");
 	}
 
+	const failGate = (metric: string, value: number, threshold: number) => {
+		const message = `${metric} score ${value} < floor ${threshold}`;
+		if (experimentResult) {
+			throw new RegressionError({ result: experimentResult, metric, value, threshold, message });
+		}
+		throw new Error(message);
+	};
+
 	if (detRate < FLOORS.deterministic) {
-		throw new RegressionError(`Deterministic score ${detRate} < floor ${FLOORS.deterministic}`);
+		failGate("deterministic", detRate, FLOORS.deterministic);
 	}
 	if (zombieRate < FLOORS.zero_zombie) {
-		throw new RegressionError(`Zero-zombie score ${zombieRate} < floor ${FLOORS.zero_zombie}`);
+		failGate("zero_zombie", zombieRate, FLOORS.zero_zombie);
 	}
 	if (secRate < FLOORS.paired_security) {
-		throw new RegressionError(`Paired security score ${secRate} < floor ${FLOORS.paired_security}`);
+		failGate("paired_security", secRate, FLOORS.paired_security);
 	}
 }
 

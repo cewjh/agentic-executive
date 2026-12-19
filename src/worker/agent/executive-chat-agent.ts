@@ -72,7 +72,8 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 		});
 
 		const { model } = createRoutedChatModel(this.env, { privacyMode });
-		const telemetry = createWorkerTelemetry(this.env);
+		// ZDR sessions never export prompts, tool I/O, or media to external Langfuse Cloud.
+		const telemetry = createWorkerTelemetry(this.env, { privacyMode });
 		const sanitized = stripHistoricalBase64Payloads(this.messages);
 		const hydrated = await hydrateLatestTurnR2Attachments(sanitized, this.env.KB_BUCKET, this.name);
 		const modelMessages = await convertToModelMessages(hydrated);

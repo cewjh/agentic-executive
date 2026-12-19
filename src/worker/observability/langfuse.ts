@@ -50,21 +50,36 @@ function toOtlpValue(value: unknown): Record<string, unknown> {
 	if (Array.isArray(value)) {
 		return { arrayValue: { values: value.map(toOtlpValue) } };
 	}
-	return { stringValue: value === undefined || value === null ? "" : JSON.stringify(value) };
+	return { stringValue: value === null ? "" : JSON.stringify(value) };
 }
 
 function toOtlpAttributes(attrs: Record<string, unknown>): Array<Record<string, unknown>> {
-	return Object.entries(attrs).map(([key, value]) => ({
-		key,
-		value: toOtlpValue(value),
-	}));
+	const out: Array<Record<string, unknown>> = [];
+	for (const [key, value] of Object.entries(attrs)) {
+		if (value === undefined) continue;
+		out.push({ key, value: toOtlpValue(value) });
+	}
+	return out;
 }
 
 function serializeSpansToOtlpJson(spans: ReadableSpan[]): string {
 	const resourceAttributes = spans[0]?.resource.attributes ?? {};
-	const otlpSpans = spans.map((span) => {
+	const groups = new Map<
+		string,
+		{ name: string; version: string; spans: Array<Record<string, unknown>> }
+	>();
+
+	for (const span of spans) {
+		const scopeName = span.instrumentationScope?.name || "agentic-executive";
+		const scopeVersion = span.instrumentationScope?.version || "0.1.0";
+		const groupKey = `${scopeName}@${scopeVersion}`;
+		let group = groups.get(groupKey);
+		if (!group) {
+			group = { name: scopeName, version: scopeVersion, spans: [] };
+			groups.set(groupKey, group);
+		}
 		const ctx = span.spanContext();
-		return {
+		group.spans.push({
 			traceId: ctx.traceId,
 			spanId: ctx.spanId,
 			parentSpanId: span.parentSpanContext?.spanId ?? "",
@@ -87,8 +102,8 @@ function serializeSpansToOtlpJson(spans: ReadableSpan[]): string {
 							: 0,
 				message: span.status.message ?? "",
 			},
-		};
-	});
+		});
+	}
 
 	return JSON.stringify({
 		resourceSpans: [
@@ -96,12 +111,10 @@ function serializeSpansToOtlpJson(spans: ReadableSpan[]): string {
 				resource: {
 					attributes: toOtlpAttributes(resourceAttributes as Record<string, unknown>),
 				},
-				scopeSpans: [
-					{
-						scope: { name: "agentic-executive", version: "0.1.0" },
-						spans: otlpSpans,
-					},
-				],
+				scopeSpans: [...groups.values()].map((g) => ({
+					scope: { name: g.name, version: g.version },
+					spans: g.spans,
+				})),
 			},
 		],
 	});
@@ -121,6 +134,7 @@ export function createFetchOtlpExporter(options: {
 	const endpoint = `${options.baseUrl.replace(/\/+$/, "")}/api/public/otel/v1/traces`;
 	const authHeader = `Basic ${btoa(`${options.publicKey}:${options.secretKey}`)}`;
 	const fetcher = options.fetchImpl ?? fetch;
+	const inFlight = new Set<Promise<void>>();
 
 	return {
 		export(spans: ReadableSpan[], resultCallback: (result: ExportResult) => void): void {
@@ -129,12 +143,15 @@ export function createFetchOtlpExporter(options: {
 				return;
 			}
 			const body = serializeSpansToOtlpJson(spans);
-			void fetcher(endpoint, {
+			const req = fetcher(endpoint, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
 					Authorization: authHeader,
 					"x-langfuse-ingestion-version": "4",
+					"x-langfuse-public-key": options.publicKey,
+					"x-langfuse-sdk-name": "langfuse-js",
+					"x-langfuse-sdk-version": "6.2.0",
 				},
 				body,
 			})
@@ -142,6 +159,7 @@ export function createFetchOtlpExporter(options: {
 					if (res.ok) {
 						resultCallback({ code: 0 });
 					} else {
+						console.warn(`[langfuse] export_failed http=${res.status}`);
 						resultCallback({
 							code: 1,
 							error: new Error(`langfuse_otlp_http_${res.status}`),
@@ -149,17 +167,26 @@ export function createFetchOtlpExporter(options: {
 					}
 				})
 				.catch((err) => {
+					console.warn("[langfuse] export_failed network_error");
 					resultCallback({
 						code: 1,
 						error: err instanceof Error ? err : new Error("langfuse_otlp_network_error"),
 					});
 				});
+			inFlight.add(req);
+			void req.finally(() => {
+				inFlight.delete(req);
+			});
 		},
 		async shutdown(): Promise<void> {
-			// Stateless fetch exporter — nothing to close
+			if (inFlight.size > 0) {
+				await Promise.allSettled([...inFlight]);
+			}
 		},
 		async forceFlush(): Promise<void> {
-			// Immediate export mode flushes on span end
+			if (inFlight.size > 0) {
+				await Promise.allSettled([...inFlight]);
+			}
 		},
 	};
 }
@@ -173,18 +200,37 @@ const NOOP_TELEMETRY: WorkerTelemetry = {
 	startSpan: () => null,
 };
 
+interface CachedTelemetryHandle {
+	processor: LangfuseSpanProcessor;
+	exporter: SpanExporter;
+	provider: BasicTracerProvider;
+	tracer: Tracer;
+	integration: LangfuseVercelAiSdkIntegration;
+}
+
+const PROVIDER_CACHE = new Map<string, CachedTelemetryHandle>();
+
 /**
  * Creates a Worker-safe Langfuse JS v6 telemetry instance using BasicTracerProvider
  * and exportMode: "immediate" with an uncompressed fetch() OTLP/JSON exporter (Invariant #5).
- * Returns a zero-overhead no-op when LANGFUSE_PUBLIC_KEY or LANGFUSE_SECRET_KEY is absent.
+ * - Returns a zero-overhead no-op when LANGFUSE keys are absent OR privacyMode === "zdr".
+ * - Disables external base64 media upload by default (mediaUploadEnabled: false).
+ * - Reuses a keyed provider per isolate so concurrent turns never overwrite the global slot.
  */
 export function createWorkerTelemetry(
 	env: Pick<
 		AppEnv,
 		"LANGFUSE_PUBLIC_KEY" | "LANGFUSE_SECRET_KEY" | "LANGFUSE_BASE_URL" | "ENVIRONMENT"
 	>,
-	options?: { fetchImpl?: typeof fetch; exporter?: SpanExporter },
+	options?: {
+		fetchImpl?: typeof fetch;
+		exporter?: SpanExporter;
+		privacyMode?: "standard" | "zdr";
+	},
 ): WorkerTelemetry {
+	if (options?.privacyMode === "zdr") {
+		return NOOP_TELEMETRY;
+	}
 	const publicKey = env.LANGFUSE_PUBLIC_KEY?.trim();
 	const secretKey = env.LANGFUSE_SECRET_KEY?.trim();
 	if (!publicKey || !secretKey) {
@@ -192,38 +238,60 @@ export function createWorkerTelemetry(
 	}
 
 	const baseUrl = env.LANGFUSE_BASE_URL?.trim() || DEFAULT_LANGFUSE_BASE_URL;
-	const exporter =
-		options?.exporter ??
-		createFetchOtlpExporter({
-			baseUrl,
+	const environment = env.ENVIRONMENT ?? "production";
+	const hasCustomTransport = Boolean(options?.fetchImpl || options?.exporter);
+	const cacheKey = `${baseUrl}|${publicKey}|${environment}`;
+
+	let handle = hasCustomTransport ? undefined : PROVIDER_CACHE.get(cacheKey);
+	if (!handle) {
+		const exporter =
+			options?.exporter ??
+			createFetchOtlpExporter({
+				baseUrl,
+				publicKey,
+				secretKey,
+				fetchImpl: options?.fetchImpl,
+			});
+
+		const processor = new LangfuseSpanProcessor({
+			exporter,
 			publicKey,
 			secretKey,
-			fetchImpl: options?.fetchImpl,
+			baseUrl,
+			exportMode: "immediate",
+			mediaUploadEnabled: false,
+			environment,
 		});
 
-	const processor = new LangfuseSpanProcessor({
-		exporter,
-		publicKey,
-		secretKey,
-		baseUrl,
-		exportMode: "immediate",
-		environment: env.ENVIRONMENT ?? "production",
-	});
+		const provider = new BasicTracerProvider({
+			spanProcessors: [processor],
+		});
+		if (!hasCustomTransport) {
+			setLangfuseTracerProvider(provider);
+		}
+		const tracer = provider.getTracer("agentic-executive", "0.1.0");
+		const integration = new LangfuseVercelAiSdkIntegration({ tracer });
+		handle = { processor, exporter, provider, tracer, integration };
+		if (!hasCustomTransport) {
+			PROVIDER_CACHE.set(cacheKey, handle);
+		}
+	}
 
-	const provider = new BasicTracerProvider({
-		spanProcessors: [processor],
-	});
-	setLangfuseTracerProvider(provider);
-
-	const tracer = provider.getTracer("agentic-executive", "0.1.0");
-	const integration = new LangfuseVercelAiSdkIntegration({ tracer });
+	const { processor, exporter, tracer, integration } = handle;
 
 	return {
 		enabled: true,
 		tracer,
 		integration,
 		async flush(ctx?: MinimalExecutionContext): Promise<void> {
-			const promise = processor.forceFlush().catch(() => {});
+			const promise = Promise.all([
+				processor.forceFlush(),
+				exporter.forceFlush ? exporter.forceFlush() : Promise.resolve(),
+			])
+				.then(() => {})
+				.catch(() => {
+					console.warn("[langfuse] flush_failed");
+				});
 			if (ctx) {
 				ctx.waitUntil(promise);
 			} else {
