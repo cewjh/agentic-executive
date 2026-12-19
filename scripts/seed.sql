@@ -1,0 +1,30 @@
+-- seed.sql — Idempotent demo seed using relative dates from execution day.
+-- Deniz: 46h/40h = 115% (2 overdue P0 tasks: ENG-42, ENG-47)
+-- Elif:  25h/40h = 62%
+-- Mert:  22h/40h = 55%
+-- Selin: 31h/40h = 78%
+
+INSERT OR IGNORE INTO installed_plugins (id, enabled, config_json, updated_at) VALUES
+	('workspace-hub', 1, '{}', strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('knowledge-hub', 1, '{}', strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('web-research', 1, '{}', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
+
+INSERT OR IGNORE INTO users (id, name, email, role, department, weekly_capacity_hours, avatar_initials, status, created_at, updated_at) VALUES
+	('u-deniz', 'Deniz Kaya', 'deniz@example.com', 'Staff Platform Engineer', 'Engineering', 40, 'DK', 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('u-elif', 'Elif Demir', 'elif@example.com', 'Senior Backend Engineer', 'Engineering', 40, 'ED', 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('u-mert', 'Mert Arslan', 'mert@example.com', 'Product Engineer', 'Product', 40, 'MA', 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('u-selin', 'Selin Yılmaz', 'selin@example.com', 'Head of Operations', 'Operations', 40, 'SY', 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
+
+INSERT OR IGNORE INTO tasks (id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at) VALUES
+	('t-eng-42', 'ENG-42', 'API Auth Migration', 'Cut over session tokens to scoped JWT verification before Q4 freeze.', 'in_progress', 'p0', 'u-deniz', 16, date('now', '-2 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('t-eng-47', 'ENG-47', 'Billing Webhook Retry', 'Add exponential backoff and dead-letter alert for failed invoice webhooks.', 'todo', 'p0', 'u-deniz', 14, date('now', '-1 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('t-eng-51', 'ENG-51', 'Edge Rate-Limit Policy', 'Review per-tenant burst thresholds on API gateway routes.', 'in_review', 'p1', 'u-deniz', 16, date('now', '+3 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('t-eng-53', 'ENG-53', 'D1 Index Audit', 'Verify every foreign key and filter column uses an index.', 'in_progress', 'p1', 'u-elif', 12, date('now', '+4 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('t-eng-54', 'ENG-54', 'Audit Export CSV', 'Generate weekly CSV export of workspace changes for finance.', 'todo', 'p2', 'u-elif', 13, date('now', '+6 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('t-prd-18', 'PRD-18', 'Onboarding Checklist Copy', 'Refine bilingual TR/EN starter prompts for first-run executive users.', 'in_progress', 'p1', 'u-mert', 10, date('now', '+2 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('t-prd-21', 'PRD-21', 'Customer Renewal Deck', 'Prepare Q4 renewal retention summary for enterprise accounts.', 'backlog', 'p2', 'u-mert', 12, date('now', '+7 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('t-ops-09', 'OPS-09', 'Vendor SLA Renewal', 'Confirm uptime commitments and incident response window with cloud vendor.', 'in_progress', 'p0', 'u-selin', 15, date('now', '+1 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('t-ops-12', 'OPS-12', 'Q4 Budget Variance Note', 'Reconcile cloud AI spend against approved department cap.', 'todo', 'p1', 'u-selin', 16, date('now', '+5 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('t-eng-39', 'ENG-39', 'Zero-Downtime Schema Rollout', 'Completed expand-contract migration checklist for core tables.', 'done', 'p1', 'u-elif', 8, date('now', '-5 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('t-ops-07', 'OPS-07', 'Security Vendor Questionnaire', 'Submitted annual SOC2 readiness checklist.', 'done', 'p2', 'u-selin', 6, date('now', '-4 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+	('t-prd-15', 'PRD-15', 'Quarterly Metrics Review', 'Finalized executive KPI baseline for board packet.', 'done', 'p1', 'u-mert', 6, date('now', '-3 days'), 'active', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
