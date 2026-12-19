@@ -5,6 +5,7 @@ dist/
 coverage/
 *.tsbuildinfo
 src/client/paraglide/
+project.inlang/cache/
 
 # Environment & secrets
 .env
