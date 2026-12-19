@@ -1,7 +1,15 @@
 import { LangfuseSpanProcessor } from "@langfuse/otel";
 import { propagateAttributes, setLangfuseTracerProvider } from "@langfuse/tracing";
 import { LangfuseVercelAiSdkIntegration } from "@langfuse/vercel-ai-sdk";
-import { type Span, SpanKind, SpanStatusCode, type Tracer } from "@opentelemetry/api";
+import {
+	type Attributes,
+	type Context,
+	type Span,
+	SpanKind,
+	type SpanOptions,
+	SpanStatusCode,
+	type Tracer,
+} from "@opentelemetry/api";
 import {
 	BasicTracerProvider,
 	type ReadableSpan,
@@ -210,12 +218,65 @@ interface CachedTelemetryHandle {
 
 const PROVIDER_CACHE = new Map<string, CachedTelemetryHandle>();
 
+export interface TurnTraceAttributes {
+	sessionId?: string;
+	userId?: string;
+	tags?: string[];
+	metadata?: Record<string, string>;
+}
+
+function buildLangfuseSpanAttributes(attrs?: TurnTraceAttributes): Attributes {
+	if (!attrs) return {};
+	const out: Attributes = {};
+	if (attrs.sessionId) out["langfuse.session.id"] = attrs.sessionId;
+	if (attrs.userId) out["langfuse.user.id"] = attrs.userId;
+	if (attrs.tags && attrs.tags.length > 0) out["langfuse.trace.tags"] = attrs.tags;
+	if (attrs.metadata) {
+		for (const [k, v] of Object.entries(attrs.metadata)) {
+			out[`langfuse.trace.metadata.${k}`] = v;
+		}
+	}
+	return out;
+}
+
+/**
+ * Wraps an OTel Tracer so every span started within a turn inherits Langfuse
+ * session/tag/metadata attributes directly — works cleanly on Cloudflare Workers
+ * even when no AsyncLocalStorage ContextManager is registered.
+ */
+function wrapTracerWithAttributes(base: Tracer, baseAttrs: Attributes): Tracer {
+	const mergeOptions = (options?: SpanOptions): SpanOptions => ({
+		...options,
+		attributes: { ...baseAttrs, ...options?.attributes },
+	});
+	return {
+		startSpan(name: string, options?: SpanOptions, context?: Context): Span {
+			return base.startSpan(name, mergeOptions(options), context);
+		},
+		startActiveSpan<F extends (span: Span) => unknown>(
+			name: string,
+			arg2: SpanOptions | F,
+			arg3?: Context | F,
+			arg4?: F,
+		): ReturnType<F> {
+			if (typeof arg2 === "function") {
+				return base.startActiveSpan(name, mergeOptions(), arg2 as F);
+			}
+			if (typeof arg3 === "function") {
+				return base.startActiveSpan(name, mergeOptions(arg2), arg3 as F);
+			}
+			return base.startActiveSpan(name, mergeOptions(arg2), arg3 as Context, arg4 as F);
+		},
+	};
+}
+
 /**
  * Creates a Worker-safe Langfuse JS v6 telemetry instance using BasicTracerProvider
  * and exportMode: "immediate" with an uncompressed fetch() OTLP/JSON exporter (Invariant #5).
  * - Returns a zero-overhead no-op when LANGFUSE keys are absent OR privacyMode === "zdr".
  * - Disables external base64 media upload by default (mediaUploadEnabled: false).
  * - Reuses a keyed provider per isolate so concurrent turns never overwrite the global slot.
+ * - Stamps turnAttributes directly onto every span without relying on NoopContextManager.
  */
 export function createWorkerTelemetry(
 	env: Pick<
@@ -226,6 +287,7 @@ export function createWorkerTelemetry(
 		fetchImpl?: typeof fetch;
 		exporter?: SpanExporter;
 		privacyMode?: "standard" | "zdr";
+		turnAttributes?: TurnTraceAttributes;
 	},
 ): WorkerTelemetry {
 	if (options?.privacyMode === "zdr") {
@@ -277,7 +339,15 @@ export function createWorkerTelemetry(
 		}
 	}
 
-	const { processor, exporter, tracer, integration } = handle;
+	const { processor, exporter } = handle;
+	const turnSpanAttrs = buildLangfuseSpanAttributes(options?.turnAttributes);
+	const hasTurnAttrs = Object.keys(turnSpanAttrs).length > 0;
+	const tracer = hasTurnAttrs
+		? wrapTracerWithAttributes(handle.tracer, turnSpanAttrs)
+		: handle.tracer;
+	const integration = hasTurnAttrs
+		? new LangfuseVercelAiSdkIntegration({ tracer })
+		: handle.integration;
 
 	return {
 		enabled: true,

@@ -38,7 +38,14 @@ describe("Langfuse JS v6 Worker Telemetry", () => {
 				LANGFUSE_BASE_URL: "http://localhost:3000",
 				ENVIRONMENT: "test",
 			},
-			{ fetchImpl: fetchMock },
+			{
+				fetchImpl: fetchMock,
+				turnAttributes: {
+					sessionId: "thread-abc",
+					tags: ["locale:tr", "plugin:workspace-hub"],
+					metadata: { locale: "tr", privacyMode: "standard" },
+				},
+			},
 		);
 
 		expect(telemetry.enabled).toBe(true);
@@ -69,12 +76,24 @@ describe("Langfuse JS v6 Worker Telemetry", () => {
 			resourceSpans: Array<{
 				scopeSpans: Array<{
 					scope: { name: string; version: string };
-					spans: Array<{ name: string }>;
+					spans: Array<{
+						name: string;
+						attributes: Array<{ key: string; value: Record<string, unknown> }>;
+					}>;
 				}>;
 			}>;
 		};
+		const exportedSpan = body.resourceSpans[0]?.scopeSpans[0]?.spans[0];
 		expect(body.resourceSpans[0]?.scopeSpans[0]?.scope.name).toBe("agentic-executive");
-		expect(body.resourceSpans[0]?.scopeSpans[0]?.spans[0]?.name).toBe("gen_ai.chat");
+		expect(exportedSpan?.name).toBe("gen_ai.chat");
+		const attrMap = new Map((exportedSpan?.attributes ?? []).map((a) => [a.key, a.value]));
+		expect(attrMap.get("langfuse.session.id")).toEqual({ stringValue: "thread-abc" });
+		expect(attrMap.get("langfuse.trace.metadata.locale")).toEqual({ stringValue: "tr" });
+		expect(attrMap.get("langfuse.trace.tags")).toEqual({
+			arrayValue: {
+				values: [{ stringValue: "locale:tr" }, { stringValue: "plugin:workspace-hub" }],
+			},
+		});
 	});
 
 	it("handles non-OK OTLP export responses gracefully without throwing", async () => {
