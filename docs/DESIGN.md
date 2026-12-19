@@ -30,8 +30,8 @@ Build tokens in **OKLCH** (Tailwind v4 native) using **Primitive → Semantic �
 | `--accent-primary` | `oklch(0.49 0.10 182)` (`~#0F766E`) | `oklch(0.78 0.12 180)` (`~#2DD4BF`) | Primary CTA, send icon, focus ring |
 | `--accent-primary-ink` | `#FFFFFF` | `#0B1215` | Text on primary accent buttons |
 | `--status-safe` | `oklch(0.55 0.13 162)` (`~#059669`) | `oklch(0.77 0.14 162)` (`~#34D399`) | Tier-1 Undo, verified, `<75%` workload |
-| `--status-warn` | `oklch(0.55 0.15 62)` (`~#B45309`) | `oklch(0.77 0.16 70)` (`~#F59E0B`) | Tier-2 Plan rail, conflict, `100%+` warning |
-| `--status-danger` | `oklch(0.50 0.19 25)` (`~#B91C1C`) | `oklch(0.71 0.16 25)` (`~#F87171`) | Tier-3 Destructive rail, P0 overdue |
+| `--status-warn` | `oklch(0.55 0.15 62)` (`~#B45309`) | `oklch(0.77 0.16 70)` (`~#F59E0B`) | Tier-2 Plan rail, conflict, `100–110%` overloaded |
+| `--status-danger` | `oklch(0.50 0.19 25)` (`~#B91C1C`) | `oklch(0.71 0.16 25)` (`~#F87171`) | Tier-3 Destructive rail, P0 overdue, `>110%` overloaded |
 | `--status-neutral-bar` | `oklch(0.50 0.02 255)` (`~#64748B`) | `oklch(0.62 0.02 255)` (`~#94A3B8`) | `75–99%` near-capacity workload bar |
 
 ### 2.2 Spacing, Radius & Elevation
@@ -98,7 +98,7 @@ Every button, rail row, card action, input, and toggle must explicitly define: *
   - **Tier 0 (Read/Search):** Collapsed trace badge only.
   - **Tier 1 (Single Reversible Write):** Compact `40–44px` receipt bar with `--status-safe` dot, plain outcome (`"Task created · ENG-51"`), `[Undo]`, and `[Inspect]`. Clicking `[Undo]` transitions in place to muted receipt (`"Undone · Task removed"`).
   - **Tier 2 (Ambiguous / Batch / Multimodal / Conflict):** `--bg-surface` card, `1px` hairline, `3px` left `--status-warn` rail. Inline checkboxes + editable assignee/priority diffs + single primary CTA (`"Apply 2 Changes"`). After running, locks into an immutable settled receipt.
-  - **Tier 3 (Irreversible / Cascading Blast Radius):** **Structurally distinct layout geometry** (not merely a red repaint of Tier 2) to break approval muscle memory: `3px` left `--status-danger` rail + subtle danger-tinted header band (`~6%` alpha), explicit named blast-radius list + irreversibility warning, safer alternative button (e.g., *Archive & Reassign*), **never auto-focus or pre-select Approve**, and permanent post-decision transcript receipt.
+  - **Tier 3 (Irreversible / Cascading Blast Radius):** **Structurally distinct layout geometry** (not merely a red repaint of Tier 2) to break approval muscle memory: `3px` left `--status-danger` rail + subtle danger-tinted header band (`~6%` alpha), explicit named blast-radius list + irreversibility warning, safer alternative button (e.g., *Reassign & Archive*), **never auto-focus or pre-select Approve**, and permanent post-decision transcript receipt.
 
 ## 6. Deterministic `Overdue` & `Team Workload %` Contract
 
@@ -106,14 +106,14 @@ Both UI components and the `workspace_get_member_workload` agent tool **must** c
 
 - **Overdue Rule:**
   - Fields on `tasks`: `due_date` (`YYYY-MM-DD`, nullable) and `status` (`backlog | todo | in_progress | in_review | done | cancelled`).
-  - `isOverdue = due_date !== null && due_date < todayISO && status !== 'done' && status !== 'cancelled'`.
+  - `isOverdue = due_date !== null && due_date < todayISO && status !== 'done' && status !== 'cancelled'` (`todayISO` uses UTC `YYYY-MM-DD` unless a workspace timezone is explicitly passed).
   - `daysOverdue = isOverdue ? diffDays(todayISO, due_date) : 0`.
   - Pre-seeded demo data uses **relative date offsets** from seed time (`today - 2d`, `today + 3d`) so demos stay realistic on any calendar date.
 - **Team Workload % Formula:**
   - Fields: `users.weekly_capacity_hours` (default `40`, editable) and `tasks.estimated_hours` (default `4` when omitted).
   - `activeHours = SUM(estimated_hours WHERE assignee_id = user.id AND status NOT IN ('done', 'cancelled'))`.
   - `workloadPct = Math.round((activeHours / Math.max(1, weekly_capacity_hours)) * 100)`.
-  - Visual Thresholds: `0–74%` Available (`--status-safe`), `75–99%` Near Capacity (`--status-neutral-bar`), `>= 100%` Overloaded (`--status-warn` / `--status-danger` above `110%`).
+  - Visual Thresholds: `0–74%` Available (`--status-safe`), `75–99%` Near Capacity (`--status-neutral-bar`), `100–110%` Overloaded (`--status-warn`), `> 110%` Critically Overloaded (`--status-danger`).
 
 ## 7. TR / EN Localization Architecture (`Paraglide JS v3.5.1`)
 

@@ -12,7 +12,7 @@
 - **Visual Direction:** **Nordic Slate (Light)** + **Obsidian Command (Dark)** sharing one layout, one typeface pair (`Geist` + `Geist Mono`), and one unified single-accent hue (**Precision Teal**: `oklch(0.49 0.10 182)` / `~#0F766E` Light, `oklch(0.78 0.12 180)` / `~#2DD4BF` Dark with `#0B1215` dark ink, `<=5%` viewport pixels). Default follows OS `prefers-color-scheme` with Light fallback + instant Light/Dark/System switch.
 - **Typography:** Self-hosted `Geist` (`geist@1.10.0`, OFL-1.1, `geist/css/sans.css`, `latin` + `latin-ext`) + `Geist Mono` (`geist/css/mono.css`). Narrow weight band (`400-550`), monotonic negative tracking (`-0.006em` to `-0.02em`), `12px` floor, `tabular-nums`, no CSS `text-transform: uppercase` on user-generated data, `font-variant-ligatures: no-common-ligatures` on UI text.
 - **Shell Layout (Layout A):** Collapsible Slim Left Rail (`232px` >=1200px, `56px` icon rail 768-1199px, slide-over drawer <768px; `Cmd/Ctrl+\`) + Centered Executive Chat stage (`max-w-[720px]`) + On-Demand Resizable Right Split Side-Pane (`440px` default, `360px-52vw`, `[Expand Full]`, `[Close Esc]`).
-- **Deterministic Workload & Overdue Contract:** Shared pure TS helpers in `src/shared/` compute `Overdue` (`due_date IS NOT NULL AND due_date < CURRENT_DATE AND status NOT IN ('done', 'cancelled')`) and `Team Workload %` (`Math.round((SUM(active assigned estimated_hours) / weekly_capacity_hours) * 100)`).
+- **Deterministic Workload & Overdue Contract:** Shared pure TS helpers in `src/shared/` compute `Overdue` (`due_date !== null && due_date < todayISO && status !== 'done' && status !== 'cancelled'`) and `Team Workload %` (`Math.round((SUM(active assigned estimated_hours ?? 4) / Math.max(1, weekly_capacity_hours)) * 100)`).
 - **TR/EN i18n:** `@inlang/paraglide-js@^3.5.1` (`messages/en.json`, `messages/tr.json`) with 3 guardrails: (1) zero-reload `LocaleProvider` (`setLocale(next, { reload: false })` + `<html lang>` sync), (2) cookie-first strategy without `/tr/` URL prefixes, (3) local `./node_modules/@inlang/plugin-message-format/dist/index.js` + `outputStructure: "locale-modules"` (`experimentalPerLocaleBuild` disabled). Explicit `{ locale }` in DOs/Workflows, language-neutral `{ code, params }` persistence, and post-RAG reply-language anchor.
 
 ## 3. Ruled Out (Do Not Re-Propose)
@@ -42,13 +42,13 @@
 - **Budgets:** `AGENTS.md` `< 150` lines; `docs/NOW.md` `< 60` lines AND `< 5120` bytes; `.githooks/*` `0` CR bytes.
 
 ## 6. Atomic Commit Sequence
-- [ ] **Commit 1:** `docs(design): lock UI/UX design system, workload math, and TR/EN i18n spec`
+- [x] **Commit 1:** `docs(design): lock UI/UX design system, workload math, and TR/EN i18n spec`
   - Files: `docs/DESIGN.md`, `docs/plans/active/002-ui-ux-design-and-i18n.md`
   - Proof: All M2 locked decisions, token tables, wireframe, formulas, i18n guardrails, and ruled-out entries present.
-- [ ] **Commit 2:** `docs(harness): sync invariants, AGENTS.md, and NOW.md with M2 design spec`
+- [x] **Commit 2:** `docs(harness): sync invariants, AGENTS.md, and NOW.md with M2 design spec`
   - Files: `docs/INVARIANTS.md`, `AGENTS.md`, `docs/NOW.md`
   - Proof: Programmatic PowerShell budget & LF check passes.
-- [ ] **Commit 3:** `docs(plans): archive M2 design plan and ready NOW.md for M3 build plans`
+- [x] **Commit 3:** `docs(plans): archive M2 design plan and ready NOW.md for M3 build plans`
   - Files: `docs/plans/archive/002-ui-ux-design-and-i18n.md`, `docs/NOW.md`
   - Proof: Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
 

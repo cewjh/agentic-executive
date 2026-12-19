@@ -1,7 +1,7 @@
 # NOW — Current Workspace State
 
 - **Last updated:** 2026-12-19
-- **Current milestone:** M2 — UI/UX Design & TR/EN i18n Spec (in progress; finishing audit & archive). Next: **M3 — Detailed Zero-History Build Plans**.
+- **Current milestone:** M1 (Harness & Architecture) & M2 (UI/UX & TR/EN i18n) **complete** (Blind Reviewer `VERDICT: PASS`). Next: **M3 — Detailed Zero-History Build Plans**.
 
 ## Next, in Order
 1. **M3 — Detailed Execution Plan(s) & Scaffold:** Combine `docs/ARCHITECTURE.md`, `docs/DESIGN.md`, and `docs/INVARIANTS.md` into modular zero-history build plan(s) under `docs/plans/active/` (scaffold, D1/R2/Vectorize migrations, `Workspace Hub`, `Knowledge Hub` + Workflows, `AIChatAgent` + HITL + GenUI + i18n, `Web Research`, CI/Evals), then execute.
@@ -18,7 +18,7 @@
 - None (ready to decompose M3 detailed implementation plans).
 
 ## Standing Context (Read Only When Needed)
-- Active Plan: [`docs/plans/active/002-ui-ux-design-and-i18n.md`](./plans/active/002-ui-ux-design-and-i18n.md)
+- Archived M2 Design Plan: [`docs/plans/archive/002-ui-ux-design-and-i18n.md`](./plans/archive/002-ui-ux-design-and-i18n.md)
 - Architecture & Ruled Out: [`docs/ARCHITECTURE.md`](./ARCHITECTURE.md)
 - Design System & i18n: [`docs/DESIGN.md`](./DESIGN.md)
 - Invariants: [`docs/INVARIANTS.md`](./INVARIANTS.md)
