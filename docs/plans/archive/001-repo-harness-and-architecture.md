@@ -11,14 +11,14 @@
 - **OS / Shell:** Windows (PowerShell 5.1) + Git for Windows (`git 2.55.0.windows.3`, bundled POSIX `sh.exe`).
 - **Workspace:** `c:\Users\SEMIH\Desktop\dev\agentic-executive` (branch `main`).
 - **GitHub Identity & Remote:** User `cewjh` (id `70591730`), repo-local `user.email` `70591730+cewjh@users.noreply.github.com`, private remote `https://github.com/cewjh/agentic-executive.git` (created via GitHub MCP `create_repository`).
-- **Cloudflare Account:** `Cewjh.i@gmail.com's Account` — verified access to Workers, D1, Vectorize v2, R2 (already active), Workflows, Queues, and AI Gateway.
+- **Cloudflare Account:** Authenticated Cloudflare account — verified access to Workers, D1, Vectorize v2, R2 (already active), Workflows, Queues, and AI Gateway.
 - **Locked Stack & Architecture (Dec 2026 Verified):**
   - Single Cloudflare Worker (`compatibility_date >= "2026-08-04"`, 64 MiB bundle limit) serving **React 19 + Vite (`@cloudflare/vite-plugin`) + Hono** + Workers Static Assets (`run_worker_first: ["/api/*", "/agents/*"]`).
   - Agent runtime: **Vercel AI SDK v7** (`ai@^7.1.15`, `@ai-sdk/google@^4`, `@ai-sdk/react@^4`) + **Cloudflare Agents SDK** (`agents@0.37.1` with `createAI` + `AIChatAgent` on DO SQLite, `@cloudflare/ai-chat@0.13.0`, exact versions pinned).
   - Models: `gemini-3.5-flash-lite` primary (AI Gateway provider-native `/google-ai-studio` BYOK) -> `@cf/google/gemma-4-26b-a4b-it` fallback (Workers AI ZDR, 10k Neurons/day Free). Optional fast text model: `@cf/zai-org/glm-4.7-flash`.
   - Single locked embedding model: **`@cf/google/embeddinggemma-2`** (native 768d, EN+TR TR-TEB 64.29, multimodal, ZDR, 154 Neurons/M). Never fall back between embedding models.
   - Data & RAG: D1 + FTS5 (BM25 RRF hybrid), two separate Vectorize v2 indexes (`kb-docs`, `kb-memories`) with zero Vectorize metadata hard-filters + D1 Tombstone + `deleteByIds()` + D1 `status = 'active'` hydration, R2 for raw binaries, Cloudflare Workflows + `env.AI.toMarkdown()` + `WorkflowInstance.subscribe()` SSE.
-  - Marketplace v1 (3 plugins via typed TS `ExecutivePlugin` contract + D1 `installed_plugins`): `Workspace Hub` (unified Tasks + Team), `Knowledge Hub` (Documents + Memories, default-on), `Web Research` (`env.AI.websearch()` BYOK, default-on, graceful degradation).
+  - Marketplace v1 (3 plugins via typed TS `ExecutivePlugin` contract + D1 `installed_plugins`): `Workspace Hub` (unified Tasks + Team, default-on, toggleable), `Knowledge Hub` (Documents + Memories, default-on, toggleable), `Web Research` (`env.AI.websearch()` BYOK, default-on, toggleable, graceful degradation).
   - UX & Safety: Structured-Hybrid Chat, Level-1 Tool-Bound Static GenUI (optional Phase 2 read-only `json-render`), semantic live status streaming (`ToolUIPart` + `ReasoningUIPart` + transient `data-status`), 4-tier deterministic server/tool-code HITL policy, 4-step selective memory conflict detection.
   - Observability, Testing & CI: Langfuse JS v6 (`@langfuse/otel`, `@langfuse/vercel-ai-sdk@6.2.0`, `@langfuse/client@6.2.0`) with `BasicTracerProvider` + `exportMode: "immediate"` + `ctx.waitUntil(forceFlush())` + local `langfuse-lite`; Tier 1 `Vitest 4` + `@cloudflare/vitest-plugin@^1.1.0` + `@msw/cloudflare` + `MockLanguageModelV4`; Tier 2/3 Langfuse Experiments (`langfuse/experiment-action@v1.0.14`) + Langfuse Online Evaluators + `Promptfoo` red-teaming; GitHub Actions (`cloudflare/wrangler-action@v4`, `wrangler preview`).
 
@@ -63,13 +63,13 @@
 - [x] **Commit 1:** `chore(git): initialize repo hygiene and zero-dep git hooks`
   - Files: `.gitattributes`, `.gitignore`, `.githooks/commit-msg`, `.githooks/pre-commit`
   - Proof: LF byte check (`0` CR bytes) + Git Bash `sh .githooks/commit-msg` rejects invalid and accepts valid header.
-- [ ] **Commit 2:** `docs(architecture): document locked system architecture and invariants`
+- [x] **Commit 2:** `docs(architecture): document locked system architecture and invariants`
   - Files: `docs/ARCHITECTURE.md`, `docs/INVARIANTS.md`, `docs/plans/active/001-repo-harness-and-architecture.md`
   - Proof: All locked decisions and ruled-out entries present; valid Mermaid `flowchart TD` syntax.
-- [ ] **Commit 3:** `chore(harness): add root AGENTS.md, NOW.md, and on-demand agent skills`
+- [x] **Commit 3:** `chore(harness): add root AGENTS.md, NOW.md, and on-demand agent skills`
   - Files: `AGENTS.md`, `docs/NOW.md`, `.agents/skills/*/SKILL.md`
   - Proof: Programmatic PowerShell check verifying line/byte budgets and YAML frontmatter.
-- [ ] **Commit 4:** `docs(plans): archive bootstrap plan and advance NOW.md to UI/UX phase`
+- [x] **Commit 4:** `docs(plans): archive bootstrap plan and advance NOW.md to UI/UX phase`
   - Files: `docs/plans/archive/001-repo-harness-and-architecture.md`, `docs/plans/active/.gitkeep`, `docs/NOW.md`
   - Proof: `git status` clean, `git log --oneline`, Blind Reviewer `VERDICT: PASS`, pushed to `origin/main`.
 

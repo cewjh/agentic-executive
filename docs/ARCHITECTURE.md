@@ -79,7 +79,7 @@ Pipeline: **Observe → Extract → Preview/Verify → Commit**
 - **Agent Runtime & SDKs (Pin Exact Pre-1.0 Versions!):**
   - **Vercel AI SDK v7:** `ai@^7.1.15`, `@ai-sdk/google@^4`, `@ai-sdk/react@^4`.
   - **Cloudflare Agents SDK:** `agents@0.37.1` (`createAI` from `agents/models/ai-sdk`, `AIChatAgent` on DO SQLite) + `@cloudflare/ai-chat@0.13.0`.
-- **Cloudflare Account Status (Verified via MCP):** Workers, D1, Vectorize v2, **R2 (already active)**, Workflows, Queues, and AI Gateway are all accessible on `Cewjh.i@gmail.com's Account`.
+- **Cloudflare Account Status (Verified via MCP):** Workers, D1, Vectorize v2, **R2 (already active)**, Workflows, Queues, and AI Gateway are all accessible on the authenticated Cloudflare account.
 
 ## 4. LLM, Multimodal & Embedding Economics
 

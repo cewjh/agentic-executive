@@ -27,7 +27,7 @@ Non-negotiable constraints enforced by tests, hooks, CI, and Blind Reviewer audi
    When invoking `@cf/google/gemma-4-26b-a4b-it`, always use `stream: true`, default to `tool_choice: "auto"` (avoid `"required"` on long contexts), allocate generous `max_completion_tokens` (`>= 2048`), and validate tool-call arguments with Zod plus 1 retry.
 
 9. **AI SDK v7 & Pinned Pre-1.0 Packages:**
-   Stay on Vercel AI SDK v7 (`ai@^7`) for compatibility with `createAI` (`agents/models/ai-sdk`) and `@langfuse/vercel-ai-sdk@6.x`. Pin exact versions for pre-1.0 packages (`agents`, `@cloudflare/ai-chat`). Do not install Zod v3 alongside Zod v4.
+   Stay on Vercel AI SDK v7 (`ai@^7`) for compatibility with `createAI` (`agents/models/ai-sdk`) and `@langfuse/vercel-ai-sdk@6.2.0`. Pin exact versions for pre-1.0 packages (`agents`, `@cloudflare/ai-chat`). Do not install Zod v3 alongside Zod v4.
 
 10. **Expand-Contract D1 Migrations & Indexed Queries:**
     Every `WHERE`/`JOIN`/foreign-key column in D1 must be indexed (Free Tier daily row-read limits hard-fail). All D1 migrations applied before `wrangler deploy` must be backward-compatible (expand-then-contract) so live Workers stay healthy during rollout. Keep preview D1/Vectorize IDs strictly isolated from production.
