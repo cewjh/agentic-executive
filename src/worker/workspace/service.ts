@@ -125,10 +125,19 @@ function makeId(prefix: string): string {
 	return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
 }
 
+function isUniqueConstraintError(err: unknown): boolean {
+	return err instanceof Error && err.message.includes("UNIQUE constraint failed");
+}
+
 async function generateTaskKey(db: D1Database): Promise<string> {
 	const row = await db.prepare("SELECT COUNT(*) AS count FROM tasks").first<{ count: number }>();
 	const next = (row?.count ?? 0) + 100;
-	return `TSK-${next}`;
+	const candidate = `TSK-${next}`;
+	const exists = await db
+		.prepare("SELECT id FROM tasks WHERE key = ?")
+		.bind(candidate)
+		.first<{ id: string }>();
+	return exists ? `TSK-${crypto.randomUUID().slice(0, 6).toLocaleUpperCase("en-US")}` : candidate;
 }
 
 export async function listUsers(db: D1Database): Promise<User[]> {
@@ -306,10 +315,9 @@ export async function listTasks(
 		clauses.push("assignee_id = ?");
 		params.push(filters.assigneeId);
 	}
+	let qNeedle: string | null = null;
 	if (filters.q?.trim()) {
-		const pattern = `%${filters.q.trim().toLocaleLowerCase("tr-TR")}%`;
-		clauses.push("(lower(title) LIKE ? OR lower(key) LIKE ? OR lower(description) LIKE ?)");
-		params.push(pattern, pattern, pattern);
+		qNeedle = filters.q.trim().toLocaleLowerCase("tr-TR");
 	}
 
 	const sql = `SELECT id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at
@@ -319,14 +327,20 @@ export async function listTasks(
 	                      due_date IS NULL ASC,
 	                      due_date ASC,
 	                      updated_at DESC
-	             LIMIT 200`;
+	             LIMIT 500`;
 
 	const res = await db
 		.prepare(sql)
 		.bind(...params)
 		.all<TaskRow>();
 	const todayISO = getTodayUtcISO(now);
-	const enriched = res.results.map((r) => enrichTask(mapTask(r), todayISO));
+	let enriched = res.results.map((r) => enrichTask(mapTask(r), todayISO));
+	if (qNeedle) {
+		const needle = qNeedle;
+		enriched = enriched.filter((t) =>
+			`${t.key} ${t.title} ${t.description}`.toLocaleLowerCase("tr-TR").includes(needle),
+		);
+	}
 	return filters.overdueOnly ? enriched.filter((t) => t.isOverdue) : enriched;
 }
 
@@ -353,7 +367,7 @@ export async function createTask(
 	}
 
 	const id = makeId("t");
-	const key = input.key ? input.key.toUpperCase() : await generateTaskKey(db);
+	const key = input.key ? input.key.toLocaleUpperCase("en-US") : await generateTaskKey(db);
 	const ts = now.toISOString();
 	const task: Task = {
 		id,
@@ -371,32 +385,39 @@ export async function createTask(
 	};
 	const auditId = makeId("aud");
 
-	await db.batch([
-		db
-			.prepare(
-				`INSERT INTO tasks (id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
+	try {
+		await db.batch([
+			db
+				.prepare(
+					`INSERT INTO tasks (id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
 				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
-			)
-			.bind(
-				task.id,
-				task.key,
-				task.title,
-				task.description,
-				task.status,
-				task.priority,
-				task.assigneeId,
-				task.estimatedHours,
-				task.dueDate,
-				ts,
-				ts,
-			),
-		db
-			.prepare(
-				`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				)
+				.bind(
+					task.id,
+					task.key,
+					task.title,
+					task.description,
+					task.status,
+					task.priority,
+					task.assigneeId,
+					task.estimatedHours,
+					task.dueDate,
+					ts,
+					ts,
+				),
+			db
+				.prepare(
+					`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
 				 VALUES (?, 'task', ?, 'task_create', NULL, ?, NULL, 'task_created_toast', ?, ?)`,
-			)
-			.bind(auditId, task.id, JSON.stringify(task), JSON.stringify({ key: task.key }), ts),
-	]);
+				)
+				.bind(auditId, task.id, JSON.stringify(task), JSON.stringify({ key: task.key }), ts),
+		]);
+	} catch (err) {
+		if (isUniqueConstraintError(err)) {
+			throw new WorkspaceServiceError(409, "key_already_exists");
+		}
+		throw err;
+	}
 
 	return { task: enrichTask(task, getTodayUtcISO(now)), auditId };
 }
@@ -788,7 +809,11 @@ export async function undoAuditAction(
 		throw new WorkspaceServiceError(400, "unsupported_undo_action");
 	}
 
-	stmts.push(db.prepare("UPDATE audit_actions SET undone_at = ? WHERE id = ?").bind(ts, audit.id));
+	stmts.push(
+		db
+			.prepare("UPDATE audit_actions SET undone_at = ? WHERE id = ? AND undone_at IS NULL")
+			.bind(ts, audit.id),
+	);
 	await db.batch(stmts);
 
 	return {

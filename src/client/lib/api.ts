@@ -41,10 +41,13 @@ export async function fetchPlugins(): Promise<PluginSummary[]> {
 }
 
 export async function togglePlugin(id: PluginId, enabled: boolean): Promise<PluginSummary> {
-	const data = await requestJson<{ plugin: PluginSummary }>(`/api/plugins/${id}`, {
-		method: "PATCH",
-		body: JSON.stringify({ enabled }),
-	});
+	const data = await requestJson<{ plugin: PluginSummary }>(
+		`/api/plugins/${encodeURIComponent(id)}`,
+		{
+			method: "PATCH",
+			body: JSON.stringify({ enabled }),
+		},
+	);
 	return data.plugin;
 }
 
@@ -74,21 +77,26 @@ export async function updateUser(
 	id: string,
 	payload: Partial<CreateUserPayload>,
 ): Promise<{ user: User; auditId: string }> {
-	return requestJson<{ user: User; auditId: string }>(`/api/workspace/users/${id}`, {
-		method: "PATCH",
-		body: JSON.stringify(payload),
-	});
+	return requestJson<{ user: User; auditId: string }>(
+		`/api/workspace/users/${encodeURIComponent(id)}`,
+		{
+			method: "PATCH",
+			body: JSON.stringify(payload),
+		},
+	);
 }
 
 export async function fetchUserDeletePreview(id: string): Promise<DeleteUserPreview> {
-	return requestJson<DeleteUserPreview>(`/api/workspace/users/${id}/delete-preview`);
+	return requestJson<DeleteUserPreview>(
+		`/api/workspace/users/${encodeURIComponent(id)}/delete-preview`,
+	);
 }
 
 export async function removeUser(
 	id: string,
 	payload: { mode: RemoveUserMode; reassignToUserId?: string },
 ): Promise<{ user: User; affectedTaskIds: string[]; auditId: string; reversible: boolean }> {
-	return requestJson(`/api/workspace/users/${id}/remove`, {
+	return requestJson(`/api/workspace/users/${encodeURIComponent(id)}/remove`, {
 		method: "POST",
 		body: JSON.stringify(payload),
 	});
@@ -137,14 +145,14 @@ export async function updateTask(
 	id: string,
 	payload: Partial<CreateTaskPayload>,
 ): Promise<{ task: TaskWithDerived; auditId: string }> {
-	return requestJson(`/api/workspace/tasks/${id}`, {
+	return requestJson(`/api/workspace/tasks/${encodeURIComponent(id)}`, {
 		method: "PATCH",
 		body: JSON.stringify(payload),
 	});
 }
 
 export async function deleteTask(id: string): Promise<{ task: TaskWithDerived; auditId: string }> {
-	return requestJson(`/api/workspace/tasks/${id}`, { method: "DELETE" });
+	return requestJson(`/api/workspace/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export async function fetchWorkload(): Promise<WorkloadResponse> {
@@ -152,5 +160,7 @@ export async function fetchWorkload(): Promise<WorkloadResponse> {
 }
 
 export async function undoAuditAction(auditId: string): Promise<UndoResponse> {
-	return requestJson<UndoResponse>(`/api/workspace/undo/${auditId}`, { method: "POST" });
+	return requestJson<UndoResponse>(`/api/workspace/undo/${encodeURIComponent(auditId)}`, {
+		method: "POST",
+	});
 }

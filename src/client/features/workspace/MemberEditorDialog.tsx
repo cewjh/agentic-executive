@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import type { User } from "../../../shared/types";
 import { Button, Dialog, Input } from "../../components/ui";
 import { ApiError, type CreateUserPayload } from "../../lib/api";
@@ -12,6 +12,7 @@ export interface MemberEditorDialogProps {
 }
 
 export function MemberEditorDialog({ open, user, onClose, onSubmit }: MemberEditorDialogProps) {
+	const idPrefix = useId();
 	const [name, setName] = useState("");
 	const [email, setEmail] = useState("");
 	const [role, setRole] = useState("");
@@ -75,14 +76,14 @@ export function MemberEditorDialog({ open, user, onClose, onSubmit }: MemberEdit
 		>
 			<form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3.5">
 				<Input
-					id="member-name"
+					id={`${idPrefix}-name`}
 					label={m.team_name_label()}
 					value={name}
 					onChange={(e) => setName(e.target.value)}
 					required
 				/>
 				<Input
-					id="member-email"
+					id={`${idPrefix}-email`}
 					type="email"
 					label={m.team_email_label()}
 					value={email}
@@ -92,14 +93,14 @@ export function MemberEditorDialog({ open, user, onClose, onSubmit }: MemberEdit
 				/>
 				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 					<Input
-						id="member-role"
+						id={`${idPrefix}-role`}
 						label={m.team_role_label()}
 						value={role}
 						onChange={(e) => setRole(e.target.value)}
 						required
 					/>
 					<Input
-						id="member-dept"
+						id={`${idPrefix}-dept`}
 						label={m.team_department_label()}
 						value={department}
 						onChange={(e) => setDepartment(e.target.value)}
@@ -107,7 +108,7 @@ export function MemberEditorDialog({ open, user, onClose, onSubmit }: MemberEdit
 					/>
 				</div>
 				<Input
-					id="member-cap"
+					id={`${idPrefix}-cap`}
 					type="number"
 					min={1}
 					max={168}

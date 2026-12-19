@@ -26,9 +26,11 @@ export function SplitSidePane({ title, onExpandFull, children }: SplitSidePanePr
 			draggingRef.current = false;
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
+			window.removeEventListener("pointercancel", onUp);
 		};
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
+		window.addEventListener("pointercancel", onUp);
 	};
 
 	return (

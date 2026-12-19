@@ -10,10 +10,12 @@ import {
 	Translate,
 } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { toLocaleLower } from "../../../shared/i18n/format";
 import * as m from "../../paraglide/messages.js";
 import { useLocale } from "../../providers/LocaleProvider";
 import { useShell } from "../../providers/ShellProvider";
 import { useTheme } from "../../providers/ThemeProvider";
+import { trapFocusInContainer } from "../ui/Dialog";
 
 interface CommandItem {
 	id: string;
@@ -26,16 +28,27 @@ interface CommandItem {
 export function CommandPalette() {
 	const { commandPaletteOpen, setCommandPaletteOpen, setSurface } = useShell();
 	const { setPreference } = useTheme();
-	const { setAppLocale } = useLocale();
+	const { locale, setAppLocale } = useLocale();
 	const [query, setQuery] = useState("");
 	const inputRef = useRef<HTMLInputElement>(null);
+	const panelRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
 		if (!commandPaletteOpen) {
 			setQuery("");
 			return;
 		}
+		const previous = document.activeElement as HTMLElement | null;
 		inputRef.current?.focus();
+
+		const onKeyDown = (e: KeyboardEvent) => {
+			trapFocusInContainer(e, panelRef.current);
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, true);
+			previous?.focus?.();
+		};
 	}, [commandPaletteOpen]);
 
 	const items = useMemo<CommandItem[]>(
@@ -108,12 +121,13 @@ export function CommandPalette() {
 	);
 
 	const filtered = useMemo(() => {
-		const q = query.trim().toLocaleLowerCase();
+		const q = toLocaleLower(query.trim(), locale);
 		if (!q) return items;
 		return items.filter(
-			(it) => it.label.toLocaleLowerCase().includes(q) || it.group.toLocaleLowerCase().includes(q),
+			(it) =>
+				toLocaleLower(it.label, locale).includes(q) || toLocaleLower(it.group, locale).includes(q),
 		);
-	}, [items, query]);
+	}, [items, query, locale]);
 
 	if (!commandPaletteOpen) return null;
 
@@ -124,11 +138,13 @@ export function CommandPalette() {
 		>
 			<button
 				type="button"
+				tabIndex={-1}
 				aria-label={m.common_close()}
 				onClick={() => setCommandPaletteOpen(false)}
 				className="fixed inset-0 cursor-default border-0 bg-transparent p-0"
 			/>
 			<div
+				ref={panelRef}
 				role="dialog"
 				aria-modal="true"
 				aria-label={m.nav_command_palette()}

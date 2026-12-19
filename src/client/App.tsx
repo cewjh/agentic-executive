@@ -47,6 +47,7 @@ export function App() {
 	const [users, setUsers] = useState<User[]>([]);
 	const [workload, setWorkload] = useState<WorkloadResponse | null>(null);
 	const [loading, setLoading] = useState(true);
+	const [loadError, setLoadError] = useState(false);
 
 	const [paneEditTask, setPaneEditTask] = useState<TaskWithDerived | null>(null);
 	const [paneEditMember, setPaneEditMember] = useState<User | null>(null);
@@ -63,10 +64,12 @@ export function App() {
 	}, []);
 
 	const refreshAll = useCallback(async () => {
+		setLoadError(false);
 		try {
 			const [nextPlugins] = await Promise.all([fetchPlugins(), refreshWorkspace()]);
 			setPlugins(nextPlugins);
 		} catch {
+			setLoadError(true);
 			pushToast({ message: m.common_error_generic(), tone: "danger" });
 		} finally {
 			setLoading(false);
@@ -76,6 +79,11 @@ export function App() {
 	useEffect(() => {
 		void refreshAll();
 	}, [refreshAll]);
+
+	const readyOperationalCount = useMemo(
+		() => plugins.filter((p) => p.enabled && p.availability.status === "ready").length,
+		[plugins],
+	);
 
 	const enabledPlugins = useMemo(
 		() => new Set<PluginId>(plugins.filter((p) => p.enabled).map((p) => p.id)),
@@ -112,33 +120,45 @@ export function App() {
 	};
 
 	const handleMoveTaskStatus = async (task: TaskWithDerived, nextStatus: TaskStatus) => {
-		const res = await updateTask(task.id, { status: nextStatus });
-		await refreshWorkspace();
-		pushToast({
-			message: m.task_moved_toast({ key: res.task.key, status: statusLabel(nextStatus) }),
-			tone: "safe",
-			undoAuditId: res.auditId,
-		});
+		try {
+			const res = await updateTask(task.id, { status: nextStatus });
+			await refreshWorkspace();
+			pushToast({
+				message: m.task_moved_toast({ key: res.task.key, status: statusLabel(nextStatus) }),
+				tone: "safe",
+				undoAuditId: res.auditId,
+			});
+		} catch {
+			pushToast({ message: m.common_error_generic(), tone: "danger" });
+		}
 	};
 
 	const handleReassignTask = async (task: TaskWithDerived, assigneeId: string | null) => {
-		const res = await updateTask(task.id, { assigneeId });
-		await refreshWorkspace();
-		pushToast({
-			message: m.task_updated_toast({ key: res.task.key }),
-			tone: "safe",
-			undoAuditId: res.auditId,
-		});
+		try {
+			const res = await updateTask(task.id, { assigneeId });
+			await refreshWorkspace();
+			pushToast({
+				message: m.task_updated_toast({ key: res.task.key }),
+				tone: "safe",
+				undoAuditId: res.auditId,
+			});
+		} catch {
+			pushToast({ message: m.common_error_generic(), tone: "danger" });
+		}
 	};
 
 	const handleDeleteTask = async (task: TaskWithDerived) => {
-		const res = await deleteTask(task.id);
-		await refreshWorkspace();
-		pushToast({
-			message: m.task_deleted_toast({ key: task.key }),
-			tone: "warn",
-			undoAuditId: res.auditId,
-		});
+		try {
+			const res = await deleteTask(task.id);
+			await refreshWorkspace();
+			pushToast({
+				message: m.task_deleted_toast({ key: task.key }),
+				tone: "warn",
+				undoAuditId: res.auditId,
+			});
+		} catch {
+			pushToast({ message: m.common_error_generic(), tone: "danger" });
+		}
 	};
 
 	const handleSaveMember = async (payload: CreateUserPayload, userId?: string) => {
@@ -204,6 +224,28 @@ export function App() {
 				</div>
 			);
 		}
+		if (loadError) {
+			return (
+				<div className="mx-auto flex w-full max-w-[720px] flex-col px-4 pt-16 pb-10 sm:px-6">
+					<EmptyState
+						icon={<WarningCircle size={20} weight="regular" aria-hidden="true" />}
+						title={m.health_error()}
+						description={m.common_error_generic()}
+						action={
+							<Button
+								variant="primary"
+								onClick={() => {
+									setLoading(true);
+									void refreshAll();
+								}}
+							>
+								{m.common_retry()}
+							</Button>
+						}
+					/>
+				</div>
+			);
+		}
 		if (surface === "marketplace") {
 			return <MarketplaceView plugins={plugins} onToggle={handleTogglePlugin} />;
 		}
@@ -249,7 +291,8 @@ export function App() {
 		}
 		return (
 			<ChatPlaceholderView
-				enabledOperationalCount={enabledPlugins.size}
+				enabledOperationalCount={readyOperationalCount}
+				workspaceEnabled={enabledPlugins.has("workspace-hub")}
 				workload={workload}
 				tasks={tasks}
 			/>
@@ -265,6 +308,7 @@ export function App() {
 				onUndoToast={(auditId, toastId) => void handleUndo(auditId, toastId)}
 				sidePaneContent={
 					<WorkspaceCompactPane
+						pluginEnabled={enabledPlugins.has("workspace-hub")}
 						target={sidePane}
 						tasks={tasks}
 						users={users}

@@ -217,7 +217,9 @@ export function MarketplaceView({ plugins, onToggle }: MarketplaceViewProps) {
 									{plugin.toolScopes.map((scope) => (
 										<Badge key={scope.name} tone={tierTone(scope.riskTier)} mono>
 											<span>{scope.name}</span>
-											<span className="opacity-75">· T{scope.riskTier}</span>
+											<span className="opacity-75">
+												· {m.marketplace_tier_label({ tier: scope.riskTier })}
+											</span>
 										</Badge>
 									))}
 								</div>

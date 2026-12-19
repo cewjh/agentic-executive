@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { formatPercent } from "../../../shared/i18n/format";
 import type { DeleteUserPreview, RemoveUserMode, User } from "../../../shared/types";
 import { AlertDialog, Badge, Button, Select } from "../../components/ui";
@@ -15,18 +15,25 @@ export interface DeleteMemberDialogProps {
 
 export function DeleteMemberDialog({ open, user, onClose, onConfirm }: DeleteMemberDialogProps) {
 	const { locale } = useLocale();
+	const reassignId = useId();
 	const [preview, setPreview] = useState<DeleteUserPreview | null>(null);
 	const [loading, setLoading] = useState(false);
+	const [previewError, setPreviewError] = useState(false);
+	const [actionError, setActionError] = useState<string | null>(null);
 	const [targetId, setTargetId] = useState("");
 	const [submitting, setSubmitting] = useState(false);
 
 	useEffect(() => {
 		if (!open || !user) {
 			setPreview(null);
+			setPreviewError(false);
+			setActionError(null);
 			return;
 		}
 		let cancelled = false;
 		setLoading(true);
+		setPreviewError(false);
+		setActionError(null);
 		fetchUserDeletePreview(user.id)
 			.then((data) => {
 				if (cancelled) return;
@@ -34,7 +41,10 @@ export function DeleteMemberDialog({ open, user, onClose, onConfirm }: DeleteMem
 				setTargetId(data.suggestedReassignees[0]?.userId ?? "");
 			})
 			.catch(() => {
-				if (!cancelled) setPreview(null);
+				if (!cancelled) {
+					setPreview(null);
+					setPreviewError(true);
+				}
 			})
 			.finally(() => {
 				if (!cancelled) setLoading(false);
@@ -46,11 +56,17 @@ export function DeleteMemberDialog({ open, user, onClose, onConfirm }: DeleteMem
 
 	if (!user) return null;
 
+	const actionsBlocked = submitting || loading || previewError || preview === null;
+
 	const run = async (mode: RemoveUserMode) => {
+		if (actionsBlocked) return;
+		setActionError(null);
 		setSubmitting(true);
 		try {
 			await onConfirm(user, mode, mode === "reassign_and_archive" ? targetId : undefined);
 			onClose();
+		} catch {
+			setActionError(m.common_error_generic());
 		} finally {
 			setSubmitting(false);
 		}
@@ -73,6 +89,18 @@ export function DeleteMemberDialog({ open, user, onClose, onConfirm }: DeleteMem
 				{loading ? (
 					<p className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
 						{m.delete_member_loading()}
+					</p>
+				) : previewError ? (
+					<p
+						role="alert"
+						className="rounded-[8px] border px-3 py-2.5 text-[13px]"
+						style={{
+							backgroundColor: "var(--status-danger-soft)",
+							borderColor: "color-mix(in oklch, var(--status-danger) 30%, transparent)",
+							color: "var(--status-danger)",
+						}}
+					>
+						{m.delete_member_preview_error()}
 					</p>
 				) : preview ? (
 					<div
@@ -115,6 +143,12 @@ export function DeleteMemberDialog({ open, user, onClose, onConfirm }: DeleteMem
 					</div>
 				) : null}
 
+				{actionError && (
+					<p role="alert" className="text-[12.5px]" style={{ color: "var(--status-danger)" }}>
+						{actionError}
+					</p>
+				)}
+
 				{/* Safer Alternative */}
 				<section
 					className="flex flex-col gap-3 rounded-[8px] border p-3.5"
@@ -136,10 +170,11 @@ export function DeleteMemberDialog({ open, user, onClose, onConfirm }: DeleteMem
 						<div className="flex flex-col gap-2 sm:flex-row sm:items-end">
 							<div className="flex-1">
 								<Select
-									id="reassign-target"
+									id={reassignId}
 									label={m.delete_member_reassign_label()}
 									value={targetId}
 									onChange={(e) => setTargetId(e.target.value)}
+									disabled={actionsBlocked}
 								>
 									{preview.suggestedReassignees.map((cand) => (
 										<option key={cand.userId} value={cand.userId}>
@@ -150,23 +185,23 @@ export function DeleteMemberDialog({ open, user, onClose, onConfirm }: DeleteMem
 							</div>
 							<Button
 								variant="primary"
-								disabled={submitting || !targetId}
+								disabled={actionsBlocked || !targetId}
 								onClick={() => void run("reassign_and_archive")}
 							>
 								{m.delete_member_reassign_action()}
 							</Button>
 						</div>
-					) : (
+					) : !loading && !previewError && preview ? (
 						<p className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
 							{m.delete_member_no_targets()}
 						</p>
-					)}
+					) : null}
 
 					<div className="flex justify-end">
 						<Button
 							variant="secondary"
 							size="sm"
-							disabled={submitting}
+							disabled={actionsBlocked}
 							onClick={() => void run("archive_only")}
 						>
 							{m.delete_member_archive_action()}
@@ -197,7 +232,7 @@ export function DeleteMemberDialog({ open, user, onClose, onConfirm }: DeleteMem
 						<Button
 							variant="danger"
 							size="sm"
-							disabled={submitting}
+							disabled={actionsBlocked}
 							onClick={() => void run("hard_delete")}
 						>
 							{m.delete_member_hard_action()}

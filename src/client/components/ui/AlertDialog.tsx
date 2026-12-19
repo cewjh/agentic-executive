@@ -1,5 +1,6 @@
 import { WarningCircle, X } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useId, useRef } from "react";
+import { trapFocusInContainer } from "./Dialog";
 
 export interface AlertDialogProps {
 	open: boolean;
@@ -12,7 +13,7 @@ export interface AlertDialogProps {
 
 /**
  * Structurally distinct Tier-3 AlertDialog.
- * Focuses the safe close/container element on open — never a destructive confirm button.
+ * Focuses the safe close button on open — never a destructive confirm button.
  */
 export function AlertDialog({
 	open,
@@ -23,7 +24,10 @@ export function AlertDialog({
 	children,
 }: AlertDialogProps) {
 	const titleId = useId();
+	const panelRef = useRef<HTMLDivElement>(null);
 	const safeFocusRef = useRef<HTMLButtonElement>(null);
+	const onCloseRef = useRef(onClose);
+	onCloseRef.current = onClose;
 
 	useEffect(() => {
 		if (!open) return;
@@ -33,15 +37,17 @@ export function AlertDialog({
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.key === "Escape") {
 				e.stopPropagation();
-				onClose();
+				onCloseRef.current();
+				return;
 			}
+			trapFocusInContainer(e, panelRef.current);
 		};
 		window.addEventListener("keydown", onKeyDown, true);
 		return () => {
 			window.removeEventListener("keydown", onKeyDown, true);
 			previous?.focus?.();
 		};
-	}, [open, onClose]);
+	}, [open]);
 
 	if (!open) return null;
 
@@ -54,6 +60,7 @@ export function AlertDialog({
 			style={{ backgroundColor: "var(--backdrop-scrim)" }}
 		>
 			<div
+				ref={panelRef}
 				role="alertdialog"
 				aria-modal="true"
 				aria-labelledby={titleId}

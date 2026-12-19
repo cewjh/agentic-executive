@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { TaskPriority, TaskStatus, TaskWithDerived, User } from "../../../shared/types";
 import { Button, Dialog, Input, Select, Textarea } from "../../components/ui";
 import type { CreateTaskPayload } from "../../lib/api";
@@ -53,6 +53,7 @@ export function priorityLabel(priority: TaskPriority): string {
 }
 
 export function TaskEditorDialog({ open, task, users, onClose, onSubmit }: TaskEditorDialogProps) {
+	const idPrefix = useId();
 	const [title, setTitle] = useState("");
 	const [description, setDescription] = useState("");
 	const [status, setStatus] = useState<TaskStatus>("todo");
@@ -60,10 +61,14 @@ export function TaskEditorDialog({ open, task, users, onClose, onSubmit }: TaskE
 	const [assigneeId, setAssigneeId] = useState<string>("");
 	const [estimatedHours, setEstimatedHours] = useState("4");
 	const [dueDate, setDueDate] = useState("");
+	const [error, setError] = useState<string | null>(null);
 	const [saving, setSaving] = useState(false);
+	const defaultAssigneeRef = useRef<string>("");
+	defaultAssigneeRef.current = users[0]?.id ?? "";
 
 	useEffect(() => {
 		if (!open) return;
+		setError(null);
 		if (task) {
 			setTitle(task.title);
 			setDescription(task.description);
@@ -77,15 +82,16 @@ export function TaskEditorDialog({ open, task, users, onClose, onSubmit }: TaskE
 			setDescription("");
 			setStatus("todo");
 			setPriority("p2");
-			setAssigneeId(users[0]?.id ?? "");
+			setAssigneeId(defaultAssigneeRef.current);
 			setEstimatedHours("4");
 			setDueDate("");
 		}
-	}, [open, task, users]);
+	}, [open, task]);
 
 	const handleSubmit = async (e: FormEvent) => {
 		e.preventDefault();
 		if (!title.trim()) return;
+		setError(null);
 		setSaving(true);
 		try {
 			const hrs = Number.parseFloat(estimatedHours);
@@ -102,6 +108,8 @@ export function TaskEditorDialog({ open, task, users, onClose, onSubmit }: TaskE
 				task?.id,
 			);
 			onClose();
+		} catch {
+			setError(m.common_error_generic());
 		} finally {
 			setSaving(false);
 		}
@@ -116,22 +124,23 @@ export function TaskEditorDialog({ open, task, users, onClose, onSubmit }: TaskE
 		>
 			<form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3.5">
 				<Input
-					id="task-title"
+					id={`${idPrefix}-title`}
 					label={m.task_title_label()}
 					value={title}
 					onChange={(e) => setTitle(e.target.value)}
+					error={error ?? undefined}
 					required
 					maxLength={200}
 				/>
 				<Textarea
-					id="task-desc"
+					id={`${idPrefix}-desc`}
 					label={m.task_description_label()}
 					value={description}
 					onChange={(e) => setDescription(e.target.value)}
 				/>
 				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 					<Select
-						id="task-status"
+						id={`${idPrefix}-status`}
 						label={m.task_status_label()}
 						value={status}
 						onChange={(e) => setStatus(e.target.value as TaskStatus)}
@@ -143,7 +152,7 @@ export function TaskEditorDialog({ open, task, users, onClose, onSubmit }: TaskE
 						))}
 					</Select>
 					<Select
-						id="task-priority"
+						id={`${idPrefix}-priority`}
 						label={m.task_priority_label()}
 						value={priority}
 						onChange={(e) => setPriority(e.target.value as TaskPriority)}
@@ -157,7 +166,7 @@ export function TaskEditorDialog({ open, task, users, onClose, onSubmit }: TaskE
 				</div>
 				<div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
 					<Select
-						id="task-assignee"
+						id={`${idPrefix}-assignee`}
 						label={m.workspace_filter_assignee()}
 						value={assigneeId}
 						onChange={(e) => setAssigneeId(e.target.value)}
@@ -170,7 +179,7 @@ export function TaskEditorDialog({ open, task, users, onClose, onSubmit }: TaskE
 						))}
 					</Select>
 					<Input
-						id="task-hours"
+						id={`${idPrefix}-hours`}
 						type="number"
 						min={0}
 						max={1000}
@@ -180,7 +189,7 @@ export function TaskEditorDialog({ open, task, users, onClose, onSubmit }: TaskE
 						onChange={(e) => setEstimatedHours(e.target.value)}
 					/>
 					<Input
-						id="task-due"
+						id={`${idPrefix}-due`}
 						type="date"
 						label={m.task_due_input_label()}
 						value={dueDate}

@@ -7,6 +7,7 @@ import type { SidePaneTarget } from "../../providers/ShellProvider";
 import { priorityLabel, statusLabel } from "./TaskEditorDialog";
 
 export interface WorkspaceCompactPaneProps {
+	pluginEnabled: boolean;
 	target: SidePaneTarget;
 	tasks: readonly TaskWithDerived[];
 	users: readonly User[];
@@ -28,6 +29,7 @@ const ALL_STATUSES: readonly TaskStatus[] = [
 ];
 
 export function WorkspaceCompactPane({
+	pluginEnabled,
 	target,
 	tasks,
 	users,
@@ -41,6 +43,13 @@ export function WorkspaceCompactPane({
 	const { locale } = useLocale();
 
 	if (!target) return null;
+	if (!pluginEnabled) {
+		return (
+			<p className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
+				{m.workspace_disabled_body()}
+			</p>
+		);
+	}
 
 	if (target.kind === "task") {
 		const task = tasks.find((t) => t.id === target.taskId);
@@ -172,7 +181,13 @@ export function WorkspaceCompactPane({
 					</div>
 					<Badge
 						tone={
-							member.band === "critical" ? "danger" : member.band === "overloaded" ? "warn" : "safe"
+							member.band === "critical"
+								? "danger"
+								: member.band === "overloaded"
+									? "warn"
+									: member.band === "available"
+										? "safe"
+										: "neutral"
 						}
 						mono
 					>
@@ -188,7 +203,7 @@ export function WorkspaceCompactPane({
 						})}
 					</Badge>
 					{member.overdueCount > 0 && (
-						<Badge tone="danger" mono>
+						<Badge tone="warn" mono>
 							{m.team_overdue_count({ count: member.overdueCount })}
 						</Badge>
 					)}

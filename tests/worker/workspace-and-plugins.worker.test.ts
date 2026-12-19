@@ -218,4 +218,35 @@ describe("Plugins registry & Workspace Hub API", () => {
 		expect(blockedUndo.status).toBe(409);
 		expect(blockedUndo.body.error).toBe("irreversible_action");
 	});
+
+	it("validates payloads with 400 and guards POST /api/workspace/seed in non-empty prod", async () => {
+		const badTask = await apiJson<{ ok: false; error: string }>("/api/workspace/tasks", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "" }),
+		});
+		expect(badTask.status).toBe(400);
+		expect(badTask.body.error).toBe("invalid_body");
+
+		const dupKey1 = await apiJson<{ task: TaskWithDerived }>("/api/workspace/tasks", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ key: "DUP-1", title: "First" }),
+		});
+		expect(dupKey1.status).toBe(201);
+
+		const dupKey2 = await apiJson<{ ok: false; error: string }>("/api/workspace/tasks", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ key: "DUP-1", title: "Second" }),
+		});
+		expect(dupKey2.status).toBe(409);
+		expect(dupKey2.body.error).toBe("key_already_exists");
+
+		const seedGuard = await apiJson<{ ok: false; error: string }>("/api/workspace/seed", {
+			method: "POST",
+		});
+		expect(seedGuard.status).toBe(403);
+		expect(seedGuard.body.error).toBe("seed_forbidden_in_nonempty_prod");
+	});
 });

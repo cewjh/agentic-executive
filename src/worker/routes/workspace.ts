@@ -8,7 +8,7 @@ import {
 	UpdateTaskInputSchema,
 	UpdateUserInputSchema,
 } from "../../shared/schemas";
-import { countUsers } from "../db/queries";
+import { countAllUsers } from "../db/queries";
 import { seedDemoData } from "../db/seed";
 import {
 	createTask,
@@ -172,7 +172,7 @@ workspaceRoutes.post("/undo/:auditId", async (c) => {
 
 workspaceRoutes.post("/seed", async (c) => {
 	const isProd = c.env.ENVIRONMENT === "production";
-	const existingCount = await countUsers(c.env.DB);
+	const existingCount = await countAllUsers(c.env.DB);
 	if (isProd && existingCount > 0) {
 		return c.json({ ok: false, error: "seed_forbidden_in_nonempty_prod" }, 403);
 	}

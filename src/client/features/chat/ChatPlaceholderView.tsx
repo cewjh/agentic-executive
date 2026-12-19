@@ -9,6 +9,7 @@ import { useShell } from "../../providers/ShellProvider";
 
 export interface ChatPlaceholderViewProps {
 	enabledOperationalCount: number;
+	workspaceEnabled: boolean;
 	workload: WorkloadResponse | null;
 	tasks: readonly TaskWithDerived[];
 }
@@ -32,6 +33,7 @@ function skillTitle(key: string): string {
 
 export function ChatPlaceholderView({
 	enabledOperationalCount,
+	workspaceEnabled,
 	workload,
 	tasks,
 }: ChatPlaceholderViewProps) {
@@ -94,19 +96,25 @@ export function ChatPlaceholderView({
 				<p className="text-[14px] leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
 					{m.chat_plan006_body()}
 				</p>
-				<div className="flex flex-wrap gap-2">
-					<Button variant="primary" size="sm" onClick={() => setSurface("workspace")}>
-						{m.chat_open_workspace_pane()}
-						<ArrowRight size={14} weight="regular" aria-hidden="true" />
-					</Button>
-					<Button variant="secondary" size="sm" onClick={() => openSidePane({ kind: "workspace" })}>
-						{m.pane_title_workspace()}
-					</Button>
-				</div>
+				{workspaceEnabled && (
+					<div className="flex flex-wrap gap-2">
+						<Button variant="primary" size="sm" onClick={() => setSurface("workspace")}>
+							{m.chat_open_workspace_pane()}
+							<ArrowRight size={14} weight="regular" aria-hidden="true" />
+						</Button>
+						<Button
+							variant="secondary"
+							size="sm"
+							onClick={() => openSidePane({ kind: "workspace" })}
+						>
+							{m.pane_title_workspace()}
+						</Button>
+					</div>
+				)}
 			</section>
 
 			{/* Live Workspace quick inspect */}
-			{!isStandalone && (topOverdue.length > 0 || overloaded) && (
+			{workspaceEnabled && (topOverdue.length > 0 || overloaded) && (
 				<section className="flex flex-col gap-2.5">
 					<h2 className="text-[12px] font-medium" style={{ color: "var(--ink-muted)" }}>
 						{m.chat_quick_inspect_title()}
