@@ -10,7 +10,7 @@ Follow the two-stage planning protocol so no non-trivial work proceeds on guessw
 ## Steps
 1. **Investigate First (Zero Assumptions):**
    - Read [`docs/NOW.md`](../../../docs/NOW.md), [`docs/INVARIANTS.md`](../../../docs/INVARIANTS.md), and relevant sections of [`docs/ARCHITECTURE.md`](../../../docs/ARCHITECTURE.md).
-   - Delegate broad multi-file or live documentation research to a `read-only` research subagent to keep the Orchestrator context clean; handle 1–2 targeted lookups directly.
+   - Handle 1–2 single-target lookups directly; for broad multi-file or multi-faceted live documentation research, unpack a concise criterion-based coverage floor (4–7 unordered focus headings, not a ceiling) and delegate to a `read-only` research subagent per `orchestrate-work` Lifecycle #1.
 2. **Chat Summary Plan (For User Approval):**
    - Present a concise summary covering: Diagnosis, **WHY** each choice was made, Explicit Non-Goals, File Scope, and Concrete Options.
    - Wait for explicit user approval before writing production code or executing large edits.
