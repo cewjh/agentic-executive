@@ -5,6 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#F8FAFC" />
     <title>Agentic Executive</title>
+    <script>
+      (() => {
+        try {
+          const pref = localStorage.getItem("ae_theme") || "system";
+          const dark = pref === "dark" || (pref === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+          const theme = dark ? "dark" : "light";
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+          const meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", dark ? "#111317" : "#F8FAFC");
+        } catch {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

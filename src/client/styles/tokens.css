@@ -1,0 +1,94 @@
+/* Three-layer OKLCH Design Token Architecture — Nordic Slate (Light) & Obsidian Command (Dark) */
+
+:root,
+[data-theme="light"] {
+	color-scheme: light;
+
+	/* Layer 1: Semantic Surface, Ink & Border Tokens (Nordic Slate) */
+	--bg-rail: oklch(0.968 0.006 248);
+	--bg-canvas: oklch(0.985 0.003 248);
+	--bg-surface: oklch(0.998 0.001 248);
+	--bg-surface-hover: oklch(0.955 0.007 248);
+	--bg-surface-active: oklch(0.935 0.009 248);
+
+	--ink-primary: oklch(0.19 0.025 255);
+	--ink-secondary: oklch(0.45 0.028 255);
+	--ink-muted: oklch(0.55 0.022 255);
+
+	--border-hairline: rgba(15, 23, 42, 0.08);
+	--border-strong: rgba(15, 23, 42, 0.18);
+
+	/* Single Brand Accent — Precision Teal (<= 5% viewport) */
+	--accent-primary: oklch(0.49 0.1 182);
+	--accent-primary-hover: oklch(0.44 0.1 182);
+	--accent-primary-soft: oklch(0.49 0.1 182 / 0.1);
+	--accent-primary-ink: oklch(0.998 0.001 248);
+
+	/* Status Semantics */
+	--status-safe: oklch(0.55 0.13 162);
+	--status-safe-soft: oklch(0.55 0.13 162 / 0.1);
+	--status-warn: oklch(0.55 0.15 62);
+	--status-warn-soft: oklch(0.55 0.15 62 / 0.12);
+	--status-danger: oklch(0.5 0.19 25);
+	--status-danger-soft: oklch(0.5 0.19 25 / 0.07);
+	--status-neutral-bar: oklch(0.5 0.02 255);
+
+	/* Floating Overlay Elevation ONLY (zero resting card shadows) */
+	--shadow-overlay: 0 8px 24px -4px rgba(15, 23, 42, 0.12), 0 2px 6px -1px rgba(15, 23, 42, 0.06);
+	--backdrop-scrim: rgba(15, 23, 42, 0.36);
+
+	/* Layer 3: Component Tokens */
+	--radius-control: 6px;
+	--radius-input: 8px;
+	--radius-card: 10px;
+	--radius-composer: 12px;
+	--radius-pill: 9999px;
+
+	--rail-width: 232px;
+	--rail-width-compact: 56px;
+
+	--card-bg: var(--bg-surface);
+	--card-border: var(--border-hairline);
+	--btn-primary-bg: var(--accent-primary);
+	--btn-primary-ink: var(--accent-primary-ink);
+	--hitl-tier2-rail: 3px solid var(--status-warn);
+	--hitl-tier3-rail: 3px solid var(--status-danger);
+	--focus-ring-color: var(--accent-primary);
+}
+
+[data-theme="dark"] {
+	color-scheme: dark;
+
+	/* Layer 1: Semantic Surface, Ink & Border Tokens (Obsidian Command) */
+	--bg-rail: oklch(0.145 0.007 260);
+	--bg-canvas: oklch(0.168 0.007 260);
+	--bg-surface: oklch(0.205 0.008 260);
+	--bg-surface-hover: oklch(0.228 0.008 260);
+	--bg-surface-active: oklch(0.245 0.009 260);
+
+	--ink-primary: oklch(0.945 0.006 255);
+	--ink-secondary: oklch(0.67 0.015 260);
+	--ink-muted: oklch(0.56 0.015 260);
+
+	--border-hairline: rgba(255, 255, 255, 0.08);
+	--border-strong: rgba(255, 255, 255, 0.18);
+
+	/* Single Brand Accent — Precision Teal Dark (zero neon glow) */
+	--accent-primary: oklch(0.78 0.12 180);
+	--accent-primary-hover: oklch(0.82 0.12 180);
+	--accent-primary-soft: oklch(0.78 0.12 180 / 0.14);
+	--accent-primary-ink: oklch(0.175 0.018 220);
+
+	/* Status Semantics */
+	--status-safe: oklch(0.77 0.14 162);
+	--status-safe-soft: oklch(0.77 0.14 162 / 0.14);
+	--status-warn: oklch(0.77 0.16 70);
+	--status-warn-soft: oklch(0.77 0.16 70 / 0.14);
+	--status-danger: oklch(0.71 0.16 25);
+	--status-danger-soft: oklch(0.71 0.16 25 / 0.08);
+	--status-neutral-bar: oklch(0.62 0.02 255);
+
+	/* Floating Overlay Elevation ONLY */
+	--shadow-overlay: 0 12px 32px -4px rgba(0, 0, 0, 0.55), 0 2px 8px -1px rgba(0, 0, 0, 0.35);
+	--backdrop-scrim: rgba(0, 0, 0, 0.6);
+}
