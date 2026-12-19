@@ -3,13 +3,16 @@
 > Read [`docs/NOW.md`](./docs/NOW.md) and [`docs/INVARIANTS.md`](./docs/INVARIANTS.md) before starting non-trivial work.
 
 ## 1. Commands (Source of Truth)
-*Pre-scaffold milestone — `package.json` is not created yet. Update this table in the scaffold commit.*
-- **Install:** `npm install` *(planned)*
-- **Dev:** `npm run dev` *(planned: Vite + `@cloudflare/vite-plugin` + optional `npx -y langfuse-lite serve`)*
-- **Typecheck / Lint:** `npm run typecheck && npm run lint` *(planned)*
-- **Test (Tier 1 fast):** `npm test` *(planned: `Vitest 4` + `@cloudflare/vitest-plugin` + `MockLanguageModelV4`)*
-- **Full Verify (required before commit/PR):** `npm run verify:fast` *(planned)*
-- **Evals (Tier 2):** `Langfuse` JS v6 Experiments (`dataset.runExperiment()` + `langfuse-lite`; `Promptfoo redteam` & Online Evaluators post-v1) *(planned)*
+- **Install:** `npm install` *(runs `scripts/setup-hooks.mjs` locally; skipped in CI)*
+- **Dev:** `npm run dev` *(Vite + `@cloudflare/vite-plugin` + Paraglide v3)*
+- **i18n Compile:** `npm run i18n:compile` *(generates `src/client/paraglide/`)*
+- **Typecheck / Lint:** `npm run typecheck && npm run lint` *(Biome `noRestrictedImports` enforces module boundaries)*
+- **Test (Tier 1 fast):** `npm test` *(`Vitest 5` + `@cloudflare/vitest-plugin@^1.13.0`; `test:unit` / `test:worker`)*
+- **Build:** `npm run build` *(`vite build`)*
+- **Full Verify (required before commit/PR):** `npm run verify:fast`
+- **Local DB:** `npm run db:migrate:local && npm run db:seed:local`
+- **Types:** `npm run cf-typegen` *(`wrangler types`)*
+- **Evals (Tier 2):** `Langfuse` JS v6 Experiments (`dataset.runExperiment()` + `langfuse-lite`; `Promptfoo redteam` & Online Evaluators post-v1) *(Plan 007)*
 
 ## 2. Planned Repository Map & Hard Boundaries
 - `src/client/`: React 19 + Vite SPA (Chat, Level-1 Static GenUI cards, Marketplace, Workspace Hub, KB Inspector).
