@@ -1,5 +1,6 @@
 import type { PluginId } from "../../shared/constants";
 import type {
+	ChatAttachmentRef,
 	DeleteUserPreview,
 	KbDocument,
 	KbDocumentChunk,
@@ -276,4 +277,30 @@ export async function searchKb(query: string): Promise<KbSearchResult> {
 		method: "POST",
 		body: JSON.stringify({ query }),
 	});
+}
+
+// --- Chat Attachments API ---
+
+export async function uploadChatAttachment(
+	sessionId: string,
+	file: File,
+): Promise<ChatAttachmentRef> {
+	const form = new FormData();
+	form.append("sessionId", sessionId);
+	form.append("file", file);
+	const res = await fetch("/api/chat/attachments", { method: "POST", body: form });
+	const data = (await res.json().catch(() => null)) as
+		| (ChatAttachmentRef & { error?: string })
+		| null;
+	if (!res.ok) {
+		throw new ApiError(res.status, data?.error ?? `http_${res.status}`);
+	}
+	return data as ChatAttachmentRef;
+}
+
+export async function deleteChatAttachment(sessionId: string, fileId: string): Promise<void> {
+	await requestJson<{ ok: boolean }>(
+		`/api/chat/attachments/${encodeURIComponent(sessionId)}/${encodeURIComponent(fileId)}`,
+		{ method: "DELETE" },
+	);
 }

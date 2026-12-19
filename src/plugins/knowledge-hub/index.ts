@@ -14,5 +14,6 @@ export const knowledgeHubPlugin: ExecutivePlugin = {
 		{ name: "kb_ingest_attachment", riskTier: 1 },
 		{ name: "kb_delete_item", riskTier: 3 },
 	],
-	createTools: (ctx) => createKbTools(ctx.env, ctx.locale, ctx.replyLanguageMode ?? "auto"),
+	createTools: (ctx) =>
+		createKbTools(ctx.env, ctx.locale, ctx.replyLanguageMode ?? "auto", ctx.sessionId),
 };

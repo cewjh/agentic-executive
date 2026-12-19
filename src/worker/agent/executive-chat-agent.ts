@@ -12,7 +12,7 @@ import { getEnabledPluginTools } from "../../plugins/registry";
 import { ChatBodyOptionsSchema } from "../../shared/schemas";
 import type { ExecutiveAgentState } from "../../shared/types";
 import { createRoutedChatModel } from "../llm/router";
-import { stripHistoricalBase64Payloads } from "./history-hygiene";
+import { hydrateLatestTurnR2Attachments, stripHistoricalBase64Payloads } from "./history-hygiene";
 import { evaluateToolHitlPolicy } from "./hitl-policy";
 import { buildSystemPrompt } from "./prompts";
 
@@ -72,7 +72,8 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 
 		const { model } = createRoutedChatModel(this.env, { privacyMode });
 		const sanitized = stripHistoricalBase64Payloads(this.messages);
-		const modelMessages = await convertToModelMessages(sanitized);
+		const hydrated = await hydrateLatestTurnR2Attachments(sanitized, this.env.KB_BUCKET, this.name);
+		const modelMessages = await convertToModelMessages(hydrated);
 		const db = this.env.DB;
 
 		const stream = createUIMessageStream({

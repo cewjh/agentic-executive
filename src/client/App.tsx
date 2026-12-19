@@ -14,7 +14,7 @@ import type {
 } from "../shared/types";
 import { AppShell } from "./components/shell/AppShell";
 import { Button, EmptyState } from "./components/ui";
-import { ChatPlaceholderView } from "./features/chat/ChatPlaceholderView";
+import { ExecutiveChatView } from "./features/chat/ExecutiveChatView";
 import { KnowledgeHubView } from "./features/knowledge/KnowledgeHubView";
 import { KnowledgeSourcePane } from "./features/knowledge/KnowledgeSourcePane";
 import { MarketplaceView } from "./features/marketplace/MarketplaceView";
@@ -428,11 +428,42 @@ export function App() {
 			);
 		}
 		return (
-			<ChatPlaceholderView
+			<ExecutiveChatView
+				enabledPlugins={enabledPlugins}
 				enabledOperationalCount={readyOperationalCount}
-				workspaceEnabled={enabledPlugins.has("workspace-hub")}
-				workload={workload}
 				tasks={tasks}
+				users={users}
+				memories={kbMemories}
+				onRefreshData={async () => {
+					await Promise.all([refreshWorkspace(), refreshKb()]);
+				}}
+				onUndoAudit={async (auditId, scope) => {
+					try {
+						if (scope === "kb") {
+							await undoKbAuditAction(auditId);
+							await refreshKb();
+						} else {
+							await undoAuditAction(auditId);
+							await refreshWorkspace();
+						}
+						pushToast({ message: m.common_undone(), tone: "safe" });
+						return true;
+					} catch {
+						pushToast({ message: m.common_undo_failed(), tone: "danger" });
+						return false;
+					}
+				}}
+				onResolveConflict={async (id, resolution) => {
+					try {
+						await resolveKbConflict(id, resolution);
+						await refreshKb();
+						pushToast({ message: m.kb_conflict_resolved_toast(), tone: "safe" });
+						return true;
+					} catch {
+						pushToast({ message: m.kb_error_generic(), tone: "danger" });
+						return false;
+					}
+				}}
 			/>
 		);
 	};

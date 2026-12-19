@@ -1,0 +1,173 @@
+import { CheckCircle, ShieldWarning, XCircle } from "@phosphor-icons/react";
+import { useState } from "react";
+import type { DeleteUserPreview, HitlApprovalPayload } from "../../../../shared/types";
+import { Badge, Button } from "../../../components/ui";
+import * as m from "../../../paraglide/messages.js";
+
+export interface DestructiveImpactCardProps {
+	toolName: string;
+	payload: HitlApprovalPayload | null;
+	rawInput: Record<string, unknown>;
+	approvalState: "waiting" | "approved" | "denied" | "done" | "error";
+	onRespond: (approved: boolean) => void;
+}
+
+function modeLabel(mode: string): string {
+	switch (mode) {
+		case "hard_delete":
+			return m.chat_hitl_mode_hard_delete();
+		case "reassign_and_archive":
+			return m.chat_hitl_mode_reassign_and_archive();
+		default:
+			return m.chat_hitl_mode_archive_only();
+	}
+}
+
+/**
+ * Tier-3 Destructive Impact Card.
+ * Distinct crimson rail + soft danger header band.
+ * NEVER auto-focuses the destructive Approve button.
+ */
+export function DestructiveImpactCard({
+	toolName,
+	payload,
+	rawInput,
+	approvalState,
+	onRespond,
+}: DestructiveImpactCardProps) {
+	const [submitting, setSubmitting] = useState(false);
+	const settled = approvalState !== "waiting";
+
+	const handleDecision = (approved: boolean) => {
+		if (settled || submitting) return;
+		setSubmitting(true);
+		onRespond(approved);
+	};
+
+	const isRemoveMember = toolName === "workspace_manage_member";
+	const isDeleteDoc = toolName === "kb_delete_item";
+
+	const preview = (payload?.preview ?? null) as Partial<DeleteUserPreview> | null;
+	const mode = typeof rawInput.mode === "string" ? rawInput.mode : "archive_only";
+	const docTitle = String(payload?.params?.title ?? rawInput.id ?? "");
+	const docChunks = Number(payload?.params?.chunkCount ?? 0);
+
+	return (
+		<article
+			className="overflow-hidden rounded-[10px] border"
+			style={{
+				backgroundColor: "var(--bg-surface)",
+				borderColor: "color-mix(in oklch, var(--status-danger) 30%, var(--border-hairline))",
+				borderLeft: "var(--hitl-tier3-rail)",
+			}}
+		>
+			{/* Distinct soft crimson header band */}
+			<div
+				className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5"
+				style={{
+					backgroundColor: "var(--status-danger-soft)",
+					borderColor: "var(--border-hairline)",
+				}}
+			>
+				<div className="flex items-center gap-2">
+					<ShieldWarning
+						size={16}
+						weight="regular"
+						aria-hidden="true"
+						style={{ color: "var(--status-danger)", flexShrink: 0 }}
+					/>
+					<h4 className="text-[14px] font-medium" style={{ color: "var(--ink-primary)" }}>
+						{isRemoveMember
+							? m.chat_hitl_remove_title()
+							: isDeleteDoc
+								? m.chat_hitl_doc_title()
+								: m.chat_hitl_unknown_title()}
+					</h4>
+				</div>
+				<Badge tone="danger">{m.chat_hitl_tier3_badge()}</Badge>
+			</div>
+
+			<div className="flex flex-col gap-3 p-4">
+				<p className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
+					{isRemoveMember
+						? m.chat_hitl_remove_summary({ mode: modeLabel(mode) })
+						: isDeleteDoc
+							? m.chat_hitl_doc_summary({ title: docTitle, chunks: docChunks })
+							: m.chat_hitl_irreversible_note()}
+				</p>
+
+				{isRemoveMember && preview && (
+					<div
+						className="flex flex-wrap gap-2 rounded-[8px] border p-2.5 text-[12.5px]"
+						style={{
+							backgroundColor: "var(--bg-canvas)",
+							borderColor: "var(--border-hairline)",
+						}}
+					>
+						<Badge tone="neutral" mono>
+							{m.delete_member_blast_tasks({ count: preview.activeTaskCount ?? 0 })}
+						</Badge>
+						<Badge tone="neutral" mono>
+							{m.delete_member_blast_hours({ hours: preview.totalEstimatedHours ?? 0 })}
+						</Badge>
+						{(preview.overdueP0Tasks?.length ?? 0) > 0 && (
+							<Badge tone="danger" mono>
+								{m.delete_member_blast_p0({ count: preview.overdueP0Tasks?.length ?? 0 })}
+							</Badge>
+						)}
+					</div>
+				)}
+
+				<p className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
+					{m.chat_hitl_irreversible_note()}
+				</p>
+
+				{settled ? (
+					<div
+						className="flex items-center gap-2 text-[12.5px] font-medium"
+						style={{
+							color:
+								approvalState === "denied" || approvalState === "error"
+									? "var(--ink-muted)"
+									: "var(--status-danger)",
+						}}
+					>
+						{approvalState === "denied" || approvalState === "error" ? (
+							<XCircle size={15} weight="regular" aria-hidden="true" />
+						) : (
+							<CheckCircle size={15} weight="regular" aria-hidden="true" />
+						)}
+						<span>
+							{approvalState === "denied"
+								? m.chat_card_receipt_declined()
+								: m.chat_card_receipt_approved()}
+						</span>
+					</div>
+				) : (
+					<div className="flex flex-wrap justify-end gap-2">
+						<Button
+							size="sm"
+							variant="secondary"
+							disabled={submitting}
+							onClick={() => handleDecision(false)}
+						>
+							{m.chat_hitl_decline()}
+						</Button>
+						<Button
+							size="sm"
+							variant="danger"
+							disabled={submitting}
+							onClick={() => handleDecision(true)}
+						>
+							{isRemoveMember
+								? m.chat_hitl_remove_approve()
+								: isDeleteDoc
+									? m.chat_hitl_doc_approve()
+									: m.chat_hitl_approve()}
+						</Button>
+					</div>
+				)}
+			</div>
+		</article>
+	);
+}

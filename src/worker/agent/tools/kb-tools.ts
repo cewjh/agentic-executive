@@ -18,6 +18,7 @@ export function createKbTools(
 	env: AppEnv,
 	locale: Locale,
 	replyLanguageMode: ReplyLanguageMode = "auto",
+	sessionId?: string,
 ): ToolSet {
 	const deps = createKbServiceDeps(env);
 
@@ -88,6 +89,9 @@ export function createKbTools(
 				title: z.string().min(1).max(200).optional(),
 			}),
 			execute: async ({ r2Key, filename, mimeType, title }) => {
+				if (sessionId && !r2Key.startsWith(`chat-attachments/${sessionId}/`)) {
+					throw new Error("ATTACHMENT_FORBIDDEN");
+				}
 				const obj = await env.KB_BUCKET.get(r2Key);
 				if (!obj) {
 					throw new Error("ATTACHMENT_NOT_FOUND");
