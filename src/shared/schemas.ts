@@ -164,3 +164,62 @@ export const AuditActionSchema = z.object({
 	summaryParamsJson: z.string(),
 	createdAt: z.string(),
 });
+
+export const TogglePluginInputSchema = z.object({
+	enabled: z.boolean(),
+});
+
+export const CreateUserInputSchema = z.object({
+	name: z.string().trim().min(1).max(120),
+	email: z.email(),
+	role: z.string().trim().min(1).max(120),
+	department: z.string().trim().min(1).max(120),
+	weeklyCapacityHours: z.number().finite().positive().max(168).default(40),
+});
+
+export const UpdateUserInputSchema = z
+	.object({
+		name: z.string().trim().min(1).max(120).optional(),
+		email: z.email().optional(),
+		role: z.string().trim().min(1).max(120).optional(),
+		department: z.string().trim().min(1).max(120).optional(),
+		weeklyCapacityHours: z.number().finite().positive().max(168).optional(),
+	})
+	.refine((obj) => Object.keys(obj).length > 0, { message: "At least one field is required" });
+
+export const RemoveUserInputSchema = z
+	.object({
+		mode: z.enum(["reassign_and_archive", "archive_only", "hard_delete"]),
+		reassignToUserId: z.string().min(1).optional(),
+	})
+	.refine((data) => data.mode !== "reassign_and_archive" || Boolean(data.reassignToUserId), {
+		message: "reassignToUserId is required when mode is reassign_and_archive",
+	});
+
+const DueDateInputSchema = z
+	.string()
+	.regex(/^\d{4}-\d{2}-\d{2}$/)
+	.nullable();
+
+export const CreateTaskInputSchema = z.object({
+	key: z.string().trim().min(1).max(24).optional(),
+	title: z.string().trim().min(1).max(200),
+	description: z.string().max(4000).default(""),
+	status: TaskStatusSchema.default("todo"),
+	priority: TaskPrioritySchema.default("p2"),
+	assigneeId: z.string().min(1).nullable().default(null),
+	estimatedHours: z.number().finite().nonnegative().max(1000).default(4),
+	dueDate: DueDateInputSchema.default(null),
+});
+
+export const UpdateTaskInputSchema = z
+	.object({
+		title: z.string().trim().min(1).max(200).optional(),
+		description: z.string().max(4000).optional(),
+		status: TaskStatusSchema.optional(),
+		priority: TaskPrioritySchema.optional(),
+		assigneeId: z.string().min(1).nullable().optional(),
+		estimatedHours: z.number().finite().nonnegative().max(1000).optional(),
+		dueDate: DueDateInputSchema.optional(),
+	})
+	.refine((obj) => Object.keys(obj).length > 0, { message: "At least one field is required" });

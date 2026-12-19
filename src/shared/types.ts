@@ -77,3 +77,54 @@ export interface ApiHealth {
 	db: boolean;
 	locale?: Locale;
 }
+
+export type PluginAvailability =
+	{ status: "ready" } | { status: "missing_api_key"; envVar: string; messageCode: string };
+
+export interface PluginToolScope {
+	name: string;
+	riskTier: HitlTier;
+}
+
+export type PluginCategory = "operations" | "knowledge" | "research";
+
+export interface PluginSummary {
+	id: PluginId;
+	nameKey: string;
+	descriptionKey: string;
+	category: PluginCategory;
+	enabled: boolean;
+	availability: PluginAvailability;
+	toolScopes: readonly PluginToolScope[];
+	updatedAt: string;
+}
+
+export type RemoveUserMode = "reassign_and_archive" | "archive_only" | "hard_delete";
+
+export interface DeleteUserPreview {
+	user: User;
+	activeTaskCount: number;
+	overdueP0Tasks: TaskWithDerived[];
+	totalEstimatedHours: number;
+	suggestedReassignees: Array<MemberWorkload & { user: User }>;
+}
+
+export interface WorkloadSummary {
+	totalActiveTasks: number;
+	totalOverdue: number;
+	totalOverdueP0: number;
+	overloadedCount: number;
+}
+
+export interface WorkloadResponse {
+	members: Array<MemberWorkload & { user: User }>;
+	summary: WorkloadSummary;
+}
+
+export interface UndoResponse {
+	ok: true;
+	auditId: string;
+	entityType: string;
+	entityId: string;
+	action: string;
+}
