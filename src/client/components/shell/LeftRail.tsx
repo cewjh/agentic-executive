@@ -151,10 +151,14 @@ export function LeftRail({ enabledPlugins }: LeftRailProps) {
 								aria-label={entry.label()}
 								title={compact ? entry.label() : undefined}
 								onClick={() => handleSelectSurface(entry.id)}
-								className={`flex h-9 w-full cursor-pointer items-center rounded-[8px] text-[13.5px] font-medium transition-[background-color,color,opacity] duration-150 hover:bg-[var(--bg-surface-hover)] ${compact ? "justify-center px-0" : "gap-2.5 px-2.5"} ${pluginOff ? "opacity-60" : ""}`}
+								className={`flex h-9 w-full cursor-pointer items-center rounded-[8px] text-[13.5px] font-medium transition-[background-color,color] duration-150 hover:bg-[var(--bg-surface-hover)] ${compact ? "justify-center px-0" : "gap-2.5 px-2.5"}`}
 								style={{
 									backgroundColor: active ? "var(--bg-surface-active)" : "transparent",
-									color: active ? "var(--ink-primary)" : "var(--ink-secondary)",
+									color: active
+										? "var(--ink-primary)"
+										: pluginOff
+											? "var(--ink-muted)"
+											: "var(--ink-secondary)",
 								}}
 							>
 								<Icon

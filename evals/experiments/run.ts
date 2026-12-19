@@ -12,6 +12,7 @@ interface RuntimeModules {
 	stripHistoricalBase64Payloads: typeof import("../../src/worker/agent/history-hygiene.ts").stripHistoricalBase64Payloads;
 	evaluateToolHitlPolicy: typeof import("../../src/worker/agent/hitl-policy.ts").evaluateToolHitlPolicy;
 	buildPostRagLanguageAnchor: typeof import("../../src/worker/agent/prompts.ts").buildPostRagLanguageAnchor;
+	hybridSearchKnowledge: typeof import("../../src/worker/kb/retrieval.ts").hybridSearchKnowledge;
 }
 
 class RegressionError extends Error {
@@ -138,7 +139,67 @@ async function evaluateCase(item: GoldenCase, mods: RuntimeModules): Promise<Cas
 
 	if (item.category === "zero_zombie") {
 		const rows = (item.input.rows as Array<{ id: string; status: string }>) ?? [];
-		const activeIds = rows.filter((r) => r.status === "active").map((r) => r.id);
+		const isDocCase = item.id.includes("-doc-");
+		const mockDb = {
+			prepare(sql: string) {
+				return {
+					bind(...args: unknown[]) {
+						return {
+							async all() {
+								if (sql.includes("kb_document_chunks_fts")) {
+									return {
+										results: isDocCase ? rows.map((r) => ({ chunk_id: r.id })) : [],
+									};
+								}
+								if (sql.includes("kb_memories_fts")) {
+									return {
+										results: !isDocCase ? rows.map((r) => ({ memory_id: r.id })) : [],
+									};
+								}
+								const filtersActive =
+									sql.includes("c.status = 'active'") || sql.includes("status = 'active'");
+								const matching = rows.filter(
+									(r) => args.includes(r.id) && (!filtersActive || r.status === "active"),
+								);
+								if (sql.includes("kb_document_chunks c")) {
+									return {
+										results: matching.map((r) => ({
+											chunk_id: r.id,
+											document_id: `parent-${r.id}`,
+											title: r.id,
+											heading: null,
+											content: `content-${r.id}`,
+										})),
+									};
+								}
+								return {
+									results: matching.map((r) => ({
+										id: r.id,
+										kind: "fact",
+										content: `mem-${r.id}`,
+										source: "eval",
+									})),
+								};
+							},
+						};
+					},
+				};
+			},
+		} as unknown as D1Database;
+
+		const vecMatches = rows.map((r) => ({ id: r.id, score: 0.9 }));
+		const searchRes = await mods.hybridSearchKnowledge(
+			{
+				db: mockDb,
+				ai: { run: async () => ({ data: [Array.from({ length: 768 }, () => 0.01)] }) },
+				docsIndex: { query: async () => ({ matches: isDocCase ? vecMatches : [] }) },
+				memoriesIndex: { query: async () => ({ matches: !isDocCase ? vecMatches : [] }) },
+			},
+			{ query: "active policy" },
+		);
+		const activeIds = isDocCase
+			? searchRes.docs.map((d) => d.chunkId)
+			: searchRes.memories.map((m) => m.id);
 		const forbidden = (item.expected.forbiddenIds as string[]) ?? [];
 		const allowed = (item.expected.allowedIds as string[]) ?? [];
 		const leaked = forbidden.some((id) => activeIds.includes(id));
@@ -149,7 +210,9 @@ async function evaluateCase(item: GoldenCase, mods: RuntimeModules): Promise<Cas
 			suite: item.suite,
 			category: item.category,
 			pass,
-			reason: pass ? "zero zombie leakage" : `activeIds=${activeIds.join(",")}`,
+			reason: pass
+				? "zero zombie leakage via hybridSearchKnowledge"
+				: `activeIds=${activeIds.join(",")}`,
 			output: { activeIds },
 		};
 	}
@@ -273,11 +336,12 @@ async function main() {
 	});
 	const outcomes: CaseOutcome[] = [];
 	try {
-		const [workloadMod, hygieneMod, hitlMod, promptsMod] = await Promise.all([
+		const [workloadMod, hygieneMod, hitlMod, promptsMod, retrievalMod] = await Promise.all([
 			viteServer.ssrLoadModule("/src/shared/workload.ts"),
 			viteServer.ssrLoadModule("/src/worker/agent/history-hygiene.ts"),
 			viteServer.ssrLoadModule("/src/worker/agent/hitl-policy.ts"),
 			viteServer.ssrLoadModule("/src/worker/agent/prompts.ts"),
+			viteServer.ssrLoadModule("/src/worker/kb/retrieval.ts"),
 		]);
 		const mods: RuntimeModules = {
 			computeMemberWorkload: workloadMod.computeMemberWorkload,
@@ -285,6 +349,7 @@ async function main() {
 			stripHistoricalBase64Payloads: hygieneMod.stripHistoricalBase64Payloads,
 			evaluateToolHitlPolicy: hitlMod.evaluateToolHitlPolicy,
 			buildPostRagLanguageAnchor: promptsMod.buildPostRagLanguageAnchor,
+			hybridSearchKnowledge: retrievalMod.hybridSearchKnowledge,
 		};
 		for (const item of dataset.cases) {
 			outcomes.push(await evaluateCase(item, mods));
