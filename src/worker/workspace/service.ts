@@ -215,7 +215,7 @@ export async function updateUser(
 	now: Date = new Date(),
 ): Promise<{ user: User; auditId: string }> {
 	const prev = await getUserById(db, id);
-	if (!prev || prev.status !== "active") {
+	if (prev?.status !== "active") {
 		throw new WorkspaceServiceError(404, "user_not_found");
 	}
 
@@ -347,7 +347,7 @@ export async function createTask(
 ): Promise<{ task: TaskWithDerived; auditId: string }> {
 	if (input.assigneeId) {
 		const assignee = await getUserById(db, input.assigneeId);
-		if (!assignee || assignee.status !== "active") {
+		if (assignee?.status !== "active") {
 			throw new WorkspaceServiceError(400, "invalid_assignee");
 		}
 	}
@@ -408,12 +408,12 @@ export async function updateTask(
 	now: Date = new Date(),
 ): Promise<{ task: TaskWithDerived; auditId: string }> {
 	const prev = await getTaskById(db, id);
-	if (!prev || prev.recordState !== "active") {
+	if (prev?.recordState !== "active") {
 		throw new WorkspaceServiceError(404, "task_not_found");
 	}
 	if (input.assigneeId !== undefined && input.assigneeId !== null) {
 		const assignee = await getUserById(db, input.assigneeId);
-		if (!assignee || assignee.status !== "active") {
+		if (assignee?.status !== "active") {
 			throw new WorkspaceServiceError(400, "invalid_assignee");
 		}
 	}
@@ -473,7 +473,7 @@ export async function softDeleteTask(
 	now: Date = new Date(),
 ): Promise<{ task: Task; auditId: string }> {
 	const prev = await getTaskById(db, id);
-	if (!prev || prev.recordState !== "active") {
+	if (prev?.recordState !== "active") {
 		throw new WorkspaceServiceError(404, "task_not_found");
 	}
 
@@ -535,7 +535,7 @@ export async function getUserDeletePreview(
 	now: Date = new Date(),
 ): Promise<DeleteUserPreview> {
 	const user = await getUserById(db, userId);
-	if (!user || user.status !== "active") {
+	if (user?.status !== "active") {
 		throw new WorkspaceServiceError(404, "user_not_found");
 	}
 
@@ -571,7 +571,7 @@ export async function removeUser(
 	now: Date = new Date(),
 ): Promise<{ user: User; affectedTaskIds: string[]; auditId: string; reversible: boolean }> {
 	const prev = await getUserById(db, userId);
-	if (!prev || prev.status !== "active") {
+	if (prev?.status !== "active") {
 		throw new WorkspaceServiceError(404, "user_not_found");
 	}
 
@@ -580,7 +580,7 @@ export async function removeUser(
 			throw new WorkspaceServiceError(400, "invalid_reassign_target");
 		}
 		const target = await getUserById(db, input.reassignToUserId);
-		if (!target || target.status !== "active") {
+		if (target?.status !== "active") {
 			throw new WorkspaceServiceError(400, "invalid_reassign_target");
 		}
 	}

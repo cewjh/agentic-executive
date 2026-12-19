@@ -1,6 +1,9 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { LocaleProvider } from "./providers/LocaleProvider";
+import { ShellProvider } from "./providers/ShellProvider";
+import { ThemeProvider } from "./providers/ThemeProvider";
 import "./index.css";
 
 const rootEl = document.getElementById("root");
@@ -10,6 +13,12 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
 	<StrictMode>
-		<App />
+		<ThemeProvider>
+			<LocaleProvider>
+				<ShellProvider>
+					<App />
+				</ShellProvider>
+			</LocaleProvider>
+		</ThemeProvider>
 	</StrictMode>,
 );
