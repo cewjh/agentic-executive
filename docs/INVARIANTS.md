@@ -43,3 +43,13 @@ Non-negotiable constraints enforced by tests, hooks, CI, and Blind Reviewer audi
 
 13. **Privacy Boundary Awareness:**
     Unpaid Gemini Free Tier is permitted **only** for demo/non-confidential data outside EEA/UK/CH. Never silently spill confidential/ZDR-marked sessions to unpaid Gemini Free Tier.
+
+14. **Paraglide JS v3 Zero-Reload & Bilingual Agentic Integrity:**
+    Use `@inlang/paraglide-js@^3.5.1` with cookie-first strategy (no `/tr/` URL prefixes, preserving Invariant #6), zero-reload `LocaleProvider` (`setLocale(next, { reload: false })` + `<html lang>` sync), local `./node_modules/@inlang/plugin-message-format/dist/index.js` (never `cdn.jsdelivr.net`), and `outputStructure: "locale-modules"` (`experimentalPerLocaleBuild` disabled). Never rely on `AsyncLocalStorage` across Durable Object WebSocket frames, alarms, or Workflow steps — pass `{ locale }` explicitly, persist HITL/workflow records as language-neutral `{ code, params }`, and include a post-RAG reply-language anchor after retrieved KB chunks and tool outputs.
+
+15. **Turkish-Safe Typography, Tokens & Accessibility Floor:**
+    Self-host `Geist` (`geist@1.10.0`) + `Geist Mono` with `latin` + `latin-ext` subsets. Never apply CSS `text-transform: uppercase` to user-generated strings; use `.toLocaleUpperCase(bcp47)` / `.toLocaleLowerCase(bcp47)`, `Intl.*` formatting, and `font-variant-ligatures: no-common-ligatures` on UI chrome. Enforce `12px` font floor, `>= 4.5:1` text / `>= 3:1` control-border contrast in both Light and Dark OKLCH themes, Phosphor vector icons (zero structural emojis), zero `transition: all`, and keyboard/button alternatives for Kanban drag-and-drop.
+
+16. **Deterministic Shared Workload & Overdue Calculation:**
+    Both UI components and Workspace Hub tools must compute `Overdue` (`due_date !== null && due_date < todayISO && status NOT IN ('done', 'cancelled')`) and `Team Workload %` (`Math.round((SUM(active assigned estimated_hours) / Math.max(1, weekly_capacity_hours)) * 100)`) via pure shared helpers in `src/shared/` — never LLM-estimated percentages or static overdue flags.
+

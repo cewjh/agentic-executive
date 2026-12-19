@@ -49,6 +49,7 @@
 
 ## 6. On-Demand Documentation & Skills (Load Only When Needed)
 - System Architecture & Ruled-Out Choices: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)
+- Design System, UI/UX & TR/EN i18n Spec: [`docs/DESIGN.md`](./docs/DESIGN.md)
 - Engineering Invariants: [`docs/INVARIANTS.md`](./docs/INVARIANTS.md)
 - Current State & Next Steps: [`docs/NOW.md`](./docs/NOW.md)
 - Skills under `.agents/skills/`:
