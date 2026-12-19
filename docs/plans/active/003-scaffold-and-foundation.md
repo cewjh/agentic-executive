@@ -1,11 +1,11 @@
 # Plan 003: Scaffold, Shared Core, D1 Schema & CI Foundation
 
 ## 1. Objective & Explicit Non-Goals
-- **Goal:** Scaffold the single-Worker **React 19 + Vite (`@cloudflare/vite-plugin`) + Hono + Tailwind v4 + Paraglide JS v3.5.1 + Vitest 4 (`@cloudflare/vitest-plugin@^1.1.0`)** foundation, implement pure shared schemas/workload/Intl helpers in `src/shared/`, author the expand-contract D1 initial schema with FTS5 indexes and relative-date demo seed, provision Cloudflare resources (prod + preview isolated), wire GitHub Actions Tier-1 CI + PR Preview workflow, and update `AGENTS.md` Section 1 commands.
+- **Goal:** Scaffold the single-Worker **React 19 + Vite (`@cloudflare/vite-plugin`) + Hono + Tailwind v4 + Paraglide JS v3.5.1 + Vitest 4 (`@cloudflare/vitest-plugin@^1.1.0`) + Biome** foundation, implement pure shared schemas/workload/Intl helpers and static starter skills in `src/shared/`, author the expand-contract D1 initial schema with FTS5 indexes and relative-date demo seed, **provision the single production Cloudflare stack** (D1, 2 Vectorize 768d cosine indexes, R2, AI Gateway), wire GitHub Actions Tier-1 CI + `main` deploy workflow, perform the **initial live `wrangler deploy` + `/api/health` smoke check**, and update `AGENTS.md` Section 1 commands.
 - **Non-Goals (Do Not Build):**
   - No full Workspace Hub UI, Marketplace UI, KB Inspector UI, or Executive Chat UI (Plans `004`–`006`).
   - No live LLM tool loops, RAG ingestion logic, or Langfuse OTel wiring (Plans `005`–`007`).
-  - No production deployment of app features (live ship is Plan `007`).
+  - No duplicate per-PR Cloudflare `previews` D1/R2/Vectorize/Workflows environments (post-v1 static `staging` only when live users or a 2nd developer arrive).
 
 ## 2. Environment & Locked Decisions
 - **Local Runtime:** Node `v22.24.0`, npm `10.9.9`, Windows PowerShell 5.1, Git `2.55.0.windows.3` (`origin`: private `https://github.com/cewjh/agentic-executive.git`, branch `main`).
@@ -25,6 +25,9 @@
 - **Remote `cdn.jsdelivr.net` plugin URL in `project.inlang/settings.json`:** Use local `./node_modules/@inlang/plugin-message-format/dist/index.js`.
 - **Mixing `migrations` with declarative DO `exports` in `wrangler.jsonc`:** Keep imperative `migrations` (`new_sqlite_classes`).
 - **URL `/tr/` locale prefixes & `experimentalPerLocaleBuild`:** Use cookie-first strategy and `outputStructure: "locale-modules"`.
+- **Per-PR Cloudflare preview D1/R2/Vectorize/Workflows stacks in v1:** Use local Miniflare for tests + one clean production Cloudflare stack deployed iteratively from Plan `003`.
+- **`saved_skills` D1 table & `/api/skills` route:** Starter skills live as a static typed list in `src/shared/skills.ts`.
+- **Custom AST boundary tests or `dependency-cruiser`:** Enforce `src/shared` / `src/client` / `src/worker` forbidden imports natively via Biome `noRestrictedImports` + `overrides`.
 
 ## 4. Strict File Scope
 - **Create:**
@@ -32,7 +35,7 @@
   - `wrangler.jsonc`, `vite.config.ts`, `vitest.config.ts`, `index.html`, `.dev.vars.example`, `.env.example`
   - `project.inlang/settings.json`, `messages/en.json`, `messages/tr.json`
   - `scripts/setup-hooks.mjs`
-  - `src/shared/types.ts`, `src/shared/schemas.ts`, `src/shared/workload.ts`, `src/shared/i18n/format.ts`, `src/shared/constants.ts`, `src/shared/index.ts`
+  - `src/shared/types.ts`, `src/shared/schemas.ts`, `src/shared/workload.ts`, `src/shared/skills.ts`, `src/shared/i18n/format.ts`, `src/shared/constants.ts`, `src/shared/index.ts`
   - `src/shared/workload.test.ts`, `src/shared/i18n/format.test.ts`
   - `migrations/0001_initial_schema.sql`
   - `src/worker/env.ts`, `src/worker/db/seed.ts`, `src/worker/db/queries.ts`, `src/worker/index.ts`, `src/worker/agent/executive-chat-agent.ts` (minimal stub), `src/worker/workflows/kb-ingest-workflow.ts` (minimal stub)
@@ -79,28 +82,10 @@
   "vectorize": [
     { "binding": "KB_DOCS_INDEX", "index_name": "kb-docs" },
     { "binding": "KB_MEMORIES_INDEX", "index_name": "kb-memories" }
-  ],
-  "previews": {
-    "vars": { "ENVIRONMENT": "preview" },
-    "ai": { "binding": "AI" },
-    "durable_objects": {
-      "bindings": [{ "name": "ExecutiveChatAgent", "class_name": "ExecutiveChatAgent" }]
-    },
-    "workflows": [
-      { "name": "kb-ingest-workflow", "binding": "KB_INGEST_WORKFLOW", "class_name": "KnowledgeIngestWorkflow" }
-    ],
-    "d1_databases": [
-      { "binding": "DB", "database_name": "agentic-executive-preview-db", "database_id": "<PREVIEW_D1_ID>", "migrations_dir": "migrations" }
-    ],
-    "r2_buckets": [{ "binding": "KB_BUCKET", "bucket_name": "agentic-executive-preview-kb" }],
-    "vectorize": [
-      { "binding": "KB_DOCS_INDEX", "index_name": "kb-docs-preview" },
-      { "binding": "KB_MEMORIES_INDEX", "index_name": "kb-memories-preview" }
-    ]
-  }
+  ]
 }
 ```
-*Note:* Provision prod + preview resources via `wrangler d1 create`, `wrangler r2 bucket create`, `wrangler vectorize create <name> --dimensions=768 --metric=cosine` (no metadata indexes needed per Invariant #2).
+*Note:* Provision **one clean production stack** right in Plan `003` via `wrangler d1 create agentic-executive-db`, `wrangler r2 bucket create agentic-executive-kb`, `wrangler vectorize create kb-docs --dimensions=768 --metric=cosine`, `wrangler vectorize create kb-memories --dimensions=768 --metric=cosine` (no metadata indexes needed per Invariant #2), plus AI Gateway `agentic-executive-gw`.
 
 ### 5.2 `vite.config.ts` & `project.inlang/settings.json`
 - `vite.config.ts` plugin order:
@@ -137,9 +122,10 @@
 - `kb_memories`: `id TEXT PK`, `kind TEXT NOT NULL CHECK (kind IN ('fact','preference','rule','episode'))`, `content TEXT NOT NULL`, `content_hash TEXT NOT NULL`, `source TEXT NOT NULL`, `supersedes_id TEXT REFERENCES kb_memories(id)`, `conflict_with_id TEXT REFERENCES kb_memories(id)`, `status TEXT NOT NULL CHECK (status IN ('active','pending_conflict','superseded','deleted'))`, `expires_at TEXT`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`, `last_used_at TEXT`. Indexes: `idx_kb_memories_status`, `idx_kb_memories_hash`, `idx_kb_memories_kind`, `idx_kb_memories_supersedes`, `idx_kb_memories_conflict`.
 - `kb_memories_fts`: `VIRTUAL TABLE USING fts5(memory_id UNINDEXED, content, tokenize='unicode61')` (synced explicitly via Worker `DB.batch([...])`, **no SQLite triggers**).
 - `audit_actions`: `id TEXT PK`, `entity_type TEXT NOT NULL`, `entity_id TEXT NOT NULL`, `action TEXT NOT NULL`, `previous_state_json TEXT`, `new_state_json TEXT`, `undone_at TEXT`, `summary_code TEXT NOT NULL`, `summary_params_json TEXT NOT NULL DEFAULT '{}'`, `created_at TEXT NOT NULL`. Indexes: `idx_audit_entity`, `idx_audit_created`.
-- `saved_skills`: `id TEXT PK`, `title_key TEXT NOT NULL`, `prompt_template TEXT NOT NULL`, `mode TEXT NOT NULL CHECK (mode IN ('instant_briefing','composer_template'))`, `required_plugins_json TEXT NOT NULL DEFAULT '[]'`, `sort_order INTEGER NOT NULL DEFAULT 0`.
 
 ### 5.5 `src/shared/` Pure Exports (ZERO React/DOM/Hono/CF Imports)
+- `biome.json` `noRestrictedImports` + `overrides`: enforce natively that `src/shared/**` never imports React/DOM/Hono/CF, `src/client/**` never imports `src/worker/**` or server `src/plugins/**`, and `src/worker/**` never imports `@opentelemetry/sdk-node` or `@cloudflare/vitest-pool-workers`.
+- `src/shared/skills.ts`: Static typed list `STARTER_SKILLS` (4–5 executive starter skills with `id`, `titleKey`, `promptKey`, `mode: 'instant_briefing' | 'composer_template'`, `requiredPlugins: PluginId[]`) — zero DB table or HTTP route needed.
 - `src/shared/constants.ts`: `PLUGIN_IDS = ['workspace-hub', 'knowledge-hub', 'web-research'] as const`, `SUPPORTED_LOCALES = ['en', 'tr'] as const`, `EMBEDDING_MODEL = '@cf/google/embeddinggemma-2'`, `EMBEDDING_DIMENSIONS = 768`, `PRIMARY_CHAT_MODEL = 'gemini-3.5-flash-lite'`, `FALLBACK_CHAT_MODEL = '@cf/google/gemma-4-26b-a4b-it'`, `DEFAULT_WEEKLY_CAPACITY_HOURS = 40`, `DEFAULT_TASK_ESTIMATED_HOURS = 4`.
 - `src/shared/workload.ts`:
   - `isTaskOverdue(task: { dueDate: string | null; status: TaskStatus }, todayISO?: string): boolean` (`todayISO` defaults to UTC `YYYY-MM-DD`).
@@ -147,8 +133,8 @@
   - `computeMemberWorkload(user: { id: string; weeklyCapacityHours: number }, tasks: TaskSummary[]): MemberWorkload` (`Math.round((activeHours / Math.max(1, weeklyCapacityHours)) * 100)`, `estimatedHours ?? 4`).
   - `getWorkloadBand(pct: number): 'available' | 'near_capacity' | 'overloaded' | 'critical'` (`0-74 | 75-99 | 100-110 | >110`).
 - `src/shared/i18n/format.ts`: `getBcp47(locale)`, `formatDate`, `formatRelativeDays`, `formatPercent`, `formatCurrency`, `toLocaleUpper`, `toLocaleLower`, `formatTaskCount` (Turkish `"1 görev"` / `"5 görev"`, never `"5 görevler"`).
-- `src/shared/schemas.ts`: Zod v4 schemas for `UserSchema`, `TaskSchema`, `PluginSchema`, `SavedSkillSchema`, `KbDocumentSchema`, `KbMemorySchema`, `KbUploadResponseSchema`, `KbIngestEventSchema`, `KbSearchRequestSchema`, `KbSearchResultSchema`, `AuditActionSchema`, `HitlDecisionSchema`, `NeutralMessageSchema` (`{ code, params }`).
-- `src/worker/env.ts` & `.dev.vars.example`: Document `ENVIRONMENT` (`production | preview | local`), `AI_GATEWAY_ID` (optional, default `"default"`), `GEMINI_API_KEY` (optional when using Gateway BYOK), `WEB_SEARCH_API_KEY` (optional; graceful degradation), `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_BASE_URL` (optional; no-op when absent), and `PREVIEW_AUTH_TOKEN` (optional preview gate).
+- `src/shared/schemas.ts`: Zod v4 schemas for `UserSchema`, `TaskSchema`, `PluginSchema`, `KbDocumentSchema`, `KbMemorySchema`, `KbUploadResponseSchema`, `KbIngestEventSchema`, `KbSearchRequestSchema`, `KbSearchResultSchema`, `AuditActionSchema`, `HitlDecisionSchema`, `NeutralMessageSchema` (`{ code, params }`).
+- `src/worker/env.ts` & `.dev.vars.example`: Document `ENVIRONMENT` (`production | local`), `AI_GATEWAY_ID` (optional, default `"agentic-executive-gw"`), `GEMINI_API_KEY` (optional when using Gateway BYOK), `WEB_SEARCH_API_KEY` (optional; graceful degradation), and `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_BASE_URL` (optional; no-op when absent).
 
 ### 5.6 `package.json` Scripts
 - `"prepare": "node scripts/setup-hooks.mjs"` (skips cleanly when `process.env.CI` is set; runs `git config core.hooksPath .githooks` locally)
@@ -167,7 +153,7 @@
 
 ### 5.7 Demo Seed Contract (`src/worker/db/seed.ts`)
 - Idempotent seed (safe to run multiple times without duplicates).
-- 4–6 realistic team members (including `Deniz` at `115%` capacity with 2 overdue P0 tasks, `Elif` at `62%`, `Mert` at `55%`, `Selin` at `78%`), 12–16 tasks spanning `backlog | todo | in_progress | in_review | done` using **relative offsets from `todayISO`** (`-2d`, `-1d`, `+1d`, `+3d`, `+7d`), 3 enabled `installed_plugins`, 4–5 `saved_skills`, and initial seed metadata for Knowledge Hub (real vector indexing triggered in Plan `005`).
+- 4–6 realistic team members (including `Deniz` at `115%` capacity with 2 overdue P0 tasks, `Elif` at `62%`, `Mert` at `55%`, `Selin` at `78%`), 12–16 tasks spanning `backlog | todo | in_progress | in_review | done` using **relative offsets from `todayISO`** (`-2d`, `-1d`, `+1d`, `+3d`, `+7d`), 3 enabled `installed_plugins`, and initial seed metadata for Knowledge Hub (real vector indexing triggered in Plan `005`).
 
 ## 6. Atomic Commit Sequence
 - [ ] **Commit 1:** `chore(scaffold): initialize package.json, Vite, Wrangler, Paraglide, and Vitest 4 config`
@@ -182,17 +168,18 @@
 - [ ] **Commit 4:** `feat(worker): add Hono health endpoint, agent/workflow stubs, and minimal React SPA`
   - Files: `src/worker/env.ts`, `src/worker/index.ts`, `src/worker/agent/executive-chat-agent.ts`, `src/worker/workflows/kb-ingest-workflow.ts`, `src/client/main.tsx`, `src/client/App.tsx`, `src/client/index.css`, `tests/worker/health-and-db.worker.test.ts`
   - Proof: `npm run verify:fast && npm run build` passes; `/api/health` returns `{ ok: true, env, db: true }`.
-- [ ] **Commit 5:** `ci(github): add Tier-1 verify and Wrangler preview workflow plus update AGENTS.md commands`
+- [ ] **Commit 5:** `ci(github): add Tier-1 verify and main deploy workflow plus update AGENTS.md commands`
   - Files: `.github/workflows/ci.yml`, `AGENTS.md`
-  - Proof: Valid YAML syntax; `AGENTS.md` remains `< 150` lines; `npm run verify:fast` green.
-- [ ] **Commit 6 (Final):** Archive `003-scaffold-and-foundation.md` to `docs/plans/archive/`, sync any discovered versions/paths into Plans `004`–`007` and `docs/NOW.md`.
-  - Proof: Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
+  - Proof: Valid YAML syntax (PRs run `verify:fast && build`; `main`/manual runs expand-contract D1 migrate + `wrangler deploy`); `AGENTS.md` remains `< 150` lines; `npm run verify:fast` green.
+- [ ] **Commit 6 (Final — Provision CF + Initial Live Deploy + Archive):** Provision prod D1 (`agentic-executive-db`), Vectorize (`kb-docs`, `kb-memories`), R2 (`agentic-executive-kb`), and AI Gateway (`agentic-executive-gw`), patch real IDs into `wrangler.jsonc`, run `wrangler d1 migrations apply DB --remote` + seed `migrations/seed.sql`, run `wrangler deploy`, verify live `workers.dev` `/api/health` returns `200` with `0` console errors, archive `003-scaffold-and-foundation.md` to `docs/plans/archive/`, sync discovered IDs/versions/paths into Plans `004`–`007` and `docs/NOW.md`.
+  - Proof: Live `GET /api/health` returns `{ ok: true, env: "production", db: true }`; Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
 
 ## 7. Pitfalls & Platform Guardrails
 - Omit `assets.directory` from `wrangler.jsonc`; keep `run_worker_first: ["/api/*", "/agents/*"]`.
 - Generate Paraglide output (`src/client/paraglide`) before running `tsc --noEmit` (Vite build or `paraglide-js compile`).
 - Do **not** install Zod v3 alongside Zod v4.
 - Storage isolation in `@cloudflare/vitest-plugin` is **per test file** — clean up D1 rows in `beforeEach`/`afterEach`.
+- **`@cloudflare/vitest-plugin` Runtime Rules:** (1) Vitest fake timers do NOT affect SQLite `CURRENT_TIMESTAMP` — always pass JS ISO timestamps (`new Date().toISOString()`) as bound SQL parameters; (2) dynamic `import()` fails inside Worker/DO handlers during tests — use static top-level imports only.
 - Run `npm run cf-typegen` after finalizing `wrangler.jsonc` bindings.
 - Never commit `.dev.vars`, `.env`, or API keys; never pass `--no-verify`.
 

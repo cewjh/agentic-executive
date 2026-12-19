@@ -41,7 +41,6 @@
   - `src/worker/workspace/service.ts` (shared Workspace D1 service used by both HTTP routes and Plan `006` tools)
   - `src/worker/routes/plugins.ts`
   - `src/worker/routes/workspace.ts`
-  - `src/worker/routes/skills.ts` (`GET /api/skills`)
   - `tests/worker/workspace-and-plugins.worker.test.ts`
   - `src/client/styles/tokens.css` (3-layer OKLCH Light + Dark tokens)
   - `src/client/providers/LocaleProvider.tsx`, `src/client/providers/ThemeProvider.tsx`, `src/client/providers/ShellProvider.tsx`
@@ -52,7 +51,7 @@
   - `src/client/features/chat/ChatPlaceholderView.tsx` (replaced by real chat in Plan `006`)
   - `src/client/lib/api.ts` (typed HTTP client respecting cookie locale)
 - **Modify:**
-  - `src/worker/index.ts` (mount `/api/plugins`, `/api/workspace`, and `/api/skills`)
+  - `src/worker/index.ts` (mount `/api/plugins` and `/api/workspace`)
   - `src/client/main.tsx`, `src/client/App.tsx`, `src/client/index.css`, `index.html` (`theme-color`, `color-scheme`)
   - `messages/en.json`, `messages/tr.json` (all Shell, Marketplace, Workspace Hub strings)
   - `docs/NOW.md` (post-completion update)
@@ -99,7 +98,6 @@ export interface ExecutivePlugin {
 - `POST /api/workspace/tasks` / `PATCH /api/workspace/tasks/:id` / `DELETE /api/workspace/tasks/:id` (soft-delete `record_state = 'deleted'` + writes `audit_actions` returning `auditId` for 1-click `[Undo]`).
 - `GET /api/workspace/workload` -> returns `{ members: MemberWorkload[], summary: { totalActiveTasks, totalOverdue, totalOverdueP0, overloadedCount } }` computed via `src/shared/workload.ts`.
 - `POST /api/workspace/undo/:auditId` -> restores previous state from `audit_actions` and sets `undone_at`.
-- `GET /api/skills` -> returns ordered `saved_skills` annotated with whether `required_plugins_json` plugins are currently enabled.
 - `POST /api/workspace/seed` (guarded to non-prod or empty DB) -> idempotent demo seed trigger calling `src/worker/db/seed.ts`.
 
 ### 5.3 UI State & Accessibility Rules
@@ -112,13 +110,13 @@ export interface ExecutivePlugin {
   - Files: `src/client/styles/tokens.css`, `src/client/providers/*`, `src/client/components/ui/*`, `src/client/components/shell/*`, `src/client/index.css`, `index.html`, `messages/*.json` (shell keys)
   - Proof: `npm run verify:fast && npm run build` passes; zero raw hex in components outside `tokens.css`.
 - [ ] **Commit 2 (WP2):** `feat(workspace): add ExecutivePlugin registry, Workspace Hub D1 API, and worker tests`
-  - Files: `src/plugins/**`, `src/worker/workspace/service.ts`, `src/worker/routes/plugins.ts`, `src/worker/routes/workspace.ts`, `src/worker/routes/skills.ts`, `src/worker/index.ts`, `tests/worker/workspace-and-plugins.worker.test.ts`
+  - Files: `src/plugins/**`, `src/worker/workspace/service.ts`, `src/worker/routes/plugins.ts`, `src/worker/routes/workspace.ts`, `src/worker/index.ts`, `tests/worker/workspace-and-plugins.worker.test.ts`
   - Proof: `npm run test:worker` verifies plugin toggle, CRUD, relative `Overdue`, live `Team Workload %`, soft-delete + `[Undo]`, Tier-3 delete preview, and `Web Research` graceful `missing_api_key`.
 - [ ] **Commit 3 (WP3):** `feat(ui): implement Marketplace and unified Workspace Hub views with split pane`
   - Files: `src/client/features/marketplace/*`, `src/client/features/workspace/*`, `src/client/features/chat/ChatPlaceholderView.tsx`, `src/client/lib/api.ts`, `src/client/App.tsx`, `messages/*.json`
   - Proof: `npm run verify:fast && npm run build` passes; zero missing Paraglide translation keys between `en.json` and `tr.json`.
-- [ ] **Commit 4 (Final):** Archive `004-workspace-hub-and-marketplace.md`, sync any route/type findings into Plans `005`–`007` and `docs/NOW.md`.
-  - Proof: Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
+- [ ] **Commit 4 (Final — Live Deploy + Archive):** Run `wrangler deploy`, smoke-test Workspace Hub CRUD, live Workload/Overdue math, and Marketplace toggles on the live `workers.dev` URL, archive `004-workspace-hub-and-marketplace.md`, and sync findings into Plans `005`–`007` and `docs/NOW.md`.
+  - Proof: Live smoke check green (`0` console/`>=400` errors); Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
 
 ## 7. Pitfalls & Platform Guardrails
 - Keep `src/client/` free of imports from `src/worker/` or `src/plugins/` server implementations (share types via `src/shared/`).

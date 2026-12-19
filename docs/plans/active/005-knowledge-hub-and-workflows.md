@@ -108,8 +108,8 @@ GET /api/kb/ingest/:workflowId/events
 - [ ] **Commit 3 (WP3):** `feat(ui): build Knowledge Hub inspector with live SSE progress and conflict cards`
   - Files: `src/client/features/knowledge/*`, `src/client/App.tsx`, `src/client/components/shell/SplitSidePane.tsx`, `messages/en.json`, `messages/tr.json`
   - Proof: `npm run verify:fast && npm run build` passes; full TR/EN catalog parity.
-- [ ] **Commit 4 (Final):** Archive `005-knowledge-hub-and-workflows.md`, sync exports into Plan `006` & `007`, and update `docs/NOW.md`.
-  - Proof: Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
+- [ ] **Commit 4 (Final — Live Deploy + Archive):** Run `wrangler deploy`, smoke-test real R2 upload, `KnowledgeIngestWorkflow` SSE progress, hybrid search, soft-delete + `[Undo]`, and conflict resolution on the live `workers.dev` URL, archive `005-knowledge-hub-and-workflows.md`, and sync exports into Plans `006`–`007` and `docs/NOW.md`.
+  - Proof: Live smoke check green (`0` console/`>=400` errors); Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
 
 ## 7. Pitfalls & Platform Guardrails
 - `WorkflowInstance.subscribe()` MUST dispose cleanly via `using` and `stream.onAbort` to avoid dangling RPC handles.

@@ -46,7 +46,7 @@
   - `src/worker/routes/chat-attachments.ts` (R2 upload/fetch + size/MIME validation)
   - `src/worker/agent/hitl-policy.test.ts`, `src/worker/agent/prompts.test.ts`, `src/worker/agent/history-hygiene.test.ts`
   - `tests/worker/agent-hitl.worker.test.ts` (verifies `ai@^7` + `@cloudflare/ai-chat@0.13.0` approval handshake + `MockLanguageModelV4` trajectory)
-  - `src/client/features/chat/ExecutiveChatView.tsx`, `MessageList.tsx`, `ActivityTracePill.tsx`, `Composer.tsx`, `AttachmentTray.tsx`, `SkillStarters.tsx`, `ThreadList.tsx`
+  - `src/client/features/chat/ExecutiveChatView.tsx`, `MessageList.tsx`, `ActivityTracePill.tsx`, `Composer.tsx`, `AttachmentTray.tsx`, `SkillStarters.tsx` (reads static `STARTER_SKILLS` from `src/shared/skills.ts`, filtered by active plugins), `ThreadList.tsx`
   - `src/client/features/chat/cards/TaskCard.tsx`, `TeamWorkloadCard.tsx`, `KnowledgeIngestCard.tsx`, `UndoReceiptBar.tsx`, `PlanPreviewCard.tsx`, `DestructiveImpactCard.tsx`, `ConflictMemoryCard.tsx`, `WebSourcesCard.tsx`
 - **Modify:**
   - `src/worker/agent/executive-chat-agent.ts` (replace stub with full `AIChatAgent`, reusing `src/worker/llm/router.ts`)
@@ -103,8 +103,8 @@
 - [ ] **Commit 3 (WP3):** `feat(chat): build Executive Chat UI, live trace pills, Static GenUI, and Tier 1-3 HITL cards`
   - Files: `src/client/features/chat/**`, `src/client/App.tsx`, `src/client/components/shell/*`, `messages/*.json`
   - Proof: `npm run verify:fast && npm run build` passes; TR/EN catalog parity check green; Tier-3 card uses distinct crimson-rail geometry with non-autofocused Approve.
-- [ ] **Commit 4 (Final):** Archive `006-agent-core-hitl-and-genui.md`, sync findings into Plan `007` and `docs/NOW.md`.
-  - Proof: Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
+- [ ] **Commit 4 (Final — Live Deploy + Archive):** Run `wrangler deploy`, smoke-test real chat turn, live trace pills, tool calling, HITL Tier 1–3 cards, and R2 multimodal attachment on the live `workers.dev` URL, archive `006-agent-core-hitl-and-genui.md`, and sync findings into Plan `007` and `docs/NOW.md`.
+  - Proof: Live smoke check green (`0` console/`>=400` errors); Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
 
 ## 7. Pitfalls & Platform Guardrails
 - Always set `chatRecovery = true` as a class field on `ExecutiveChatAgent`, never inside `onStart()`.
