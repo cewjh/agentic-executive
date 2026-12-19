@@ -114,7 +114,7 @@
 - Never auto-focus destructive Tier-3 Approve buttons; test that `Enter` does not accidentally confirm.
 
 ## 8. Orchestration & Verification Checkpoints
-- **WP1 (Router, Prompts, Hygiene, HITL Policy + Unit Tests)** — independent, fast.
+- **WP1 (Prompts, Hygiene, HITL Policy + Unit Tests)** — independent, fast.
 - **WP2 (Agent DO + Tools + Attachments + Approval Handshake Worker Test)** — runs after WP1; **blocks WP3 until the AI SDK v7 / `@cloudflare/ai-chat@0.13.0` approval handshake passes!**
 - **WP3 (Executive Chat UI + GenUI + HITL Cards)** — runs after WP2 contract lock.
 - **Checkpoint Loop:** Blind Reviewer after WP1+WP2 and after WP3 (`VERDICT: PASS` / `BLOCKED` -> Fix -> Re-Review until `PASS`) -> `npm run verify:fast && npm run build` -> Pre-flight sync into Plan `007` -> Archive `006`.

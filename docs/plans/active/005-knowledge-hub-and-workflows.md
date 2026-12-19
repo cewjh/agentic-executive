@@ -27,7 +27,7 @@
   1. D1 normalized SHA-256 hash match -> `NOOP` (~2ms, $0).
   2. Parallel `kb-memories` cosine `>= 0.60` + D1 FTS5 top-5 lexical candidates -> hydrate active candidates.
   3. Zero candidates (~70-85% of writes) -> fast-path `ADD` immediately ($0 LLM).
-  - 4. Selective LLM reconciliation (capable model via shared `src/worker/llm/router.ts`, never nano!) -> `NOOP | ADD | SUPERSEDE | CONFLICT`. Ambiguous contradictions save as `status = 'pending_conflict'` (never silently overwrite!) and surface an inline HITL card.
+  4. Selective LLM reconciliation (capable model via shared `src/worker/llm/router.ts`, never nano!) -> `NOOP | ADD | SUPERSEDE | CONFLICT`. Ambiguous contradictions save as `status = 'pending_conflict'` (never silently overwrite!) and surface an inline HITL card.
 
 ## 3. Ruled Out (Do Not Re-Propose)
 - **Single Vectorize index with `metadata.kind`:** Mixes symmetric/asymmetric spaces and causes doc chunks to drown out memories.
