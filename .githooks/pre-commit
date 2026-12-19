@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+if [ ! -f package.json ]; then
+  echo "pre-commit: pre-scaffold (no package.json); skipping Tier-1 checks."
+  exit 0
+fi
+
+if grep -q '"verify:fast"' package.json; then
+  npm run verify:fast
+elif grep -q '"typecheck"' package.json && grep -q '"test"' package.json; then
+  npm run typecheck && npm test
+else
+  echo "pre-commit: no verify:fast or typecheck+test scripts defined yet; skipping."
+fi
