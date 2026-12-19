@@ -99,16 +99,16 @@ GET /api/kb/ingest/:workflowId/events
 - `POST /api/kb/search` (body: `{ query, topKDocs?: 8, topKMemories?: 5 }` -> returns fused RRF results with D1 provenance & `status = 'active'` guarantee)
 
 ## 6. Atomic Commit Sequence
-- [ ] **Commit 1 (WP1):** `feat(kb): add embeddinggemma-2 client, chunker, hybrid RRF search, and conflict pipeline`
+- [x] **Commit 1 (WP1):** `feat(kb): add embeddinggemma-2 client, chunker, hybrid RRF search, and conflict pipeline`
   - Files: `src/worker/llm/router.ts`, `src/worker/kb/embeddings.ts`, `chunker.ts`, `retrieval.ts`, `conflicts.ts` + unit tests (`*.test.ts`)
   - Proof: `npm run test:unit` verifies `vendorKey` & ZDR privacy guard, mandatory prefixes, no prefix on media, RRF ranking, zero-zombie D1 hydration even when Vectorize returns stale IDs, and all 4 conflict outcomes.
-- [ ] **Commit 2 (WP2):** `feat(kb): add R2 upload, KnowledgeIngestWorkflow, SSE events, and KB API routes`
+- [x] **Commit 2 (WP2):** `feat(kb): add R2 upload, KnowledgeIngestWorkflow, SSE events, and KB API routes`
   - Files: `src/worker/kb/service.ts`, `src/worker/workflows/kb-ingest-workflow.ts`, `src/worker/routes/kb.ts`, `src/worker/index.ts`, `tests/worker/kb-lifecycle.worker.test.ts`
   - Proof: `npm run test:worker` verifies `.pptx` rejection, R2 binary isolation, delete -> tombstone + `deleteByIds`, undo, and conflict resolution atomicity.
-- [ ] **Commit 3 (WP3):** `feat(ui): build Knowledge Hub inspector with live SSE progress and conflict cards`
+- [x] **Commit 3 (WP3):** `feat(ui): build Knowledge Hub inspector with live SSE progress and conflict cards`
   - Files: `src/client/features/knowledge/*`, `src/client/App.tsx`, `src/client/components/shell/SplitSidePane.tsx`, `messages/en.json`, `messages/tr.json`
   - Proof: `npm run verify:fast && npm run build` passes; full TR/EN catalog parity.
-- [ ] **Commit 4 (Final — Live Deploy + Archive):** Run `wrangler deploy`, smoke-test real R2 upload, `KnowledgeIngestWorkflow` SSE progress, hybrid search, soft-delete + `[Undo]`, and conflict resolution on the live `workers.dev` URL, archive `005-knowledge-hub-and-workflows.md`, and sync exports into Plans `006`–`007` and `docs/NOW.md`.
+- [x] **Commit 4 (Final — Live Deploy + Archive):** Run `wrangler deploy`, smoke-test real R2 upload, `KnowledgeIngestWorkflow` SSE progress, hybrid search, soft-delete + `[Undo]`, and conflict resolution on the live `workers.dev` URL, archive `005-knowledge-hub-and-workflows.md`, and sync exports into Plans `006`–`007` and `docs/NOW.md`.
   - Proof: Live smoke check green (`0` console/`>=400` errors); Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
 
 ## 7. Pitfalls & Platform Guardrails
@@ -122,3 +122,25 @@ GET /api/kb/ingest/:workflowId/events
 - **WP2 (Workflow + R2 + Routes + Worker Tests):** Depends on WP1 interfaces.
 - **WP3 (KB Inspector UI):** Can run in parallel with WP2 using the `Kb*Schema` contracts established in `src/shared/schemas.ts` (Plan `003`).
 - **Checkpoint Loop:** Blind Reviewer after each WP (`VERDICT: PASS` / `BLOCKED` -> Fix -> Re-Review until `PASS`) -> `npm run verify:fast && npm run build` -> Pre-flight sync into Plans `006`–`007` -> Archive `005`.
+
+## 9. Completion Notes & Verified Baselines (2026-12-20)
+- **Live URL:** `https://agentic-executive.cewjh-i.workers.dev` (Version ID `8f3dbd28-7c3d-4708-9cea-277d45959da6`, startup `108 ms`)
+- **Observed Live Production Smoke Checks (Real R2 + Workflows + `embeddinggemma-2` + Vectorize + FTS5):**
+  - `.pptx` upload -> HTTP `400`, `KB_UNSUPPORTED_FORMAT`
+  - `.md` upload -> HTTP `201` (`doc-26f6ccb5-296`, `wf: kb-ingest-doc-26f6ccb5-296`) -> Workflow reached `active` (`chunks=1`) in ~4s
+  - `POST /api/kb/search` before delete -> HTTP `200`, matched `doc-26f6ccb5-296` (`score: 0.016393`)
+  - `DELETE /api/kb/documents/doc-26f6ccb5-296` -> HTTP `200` -> immediate `POST /api/kb/search` -> `docHits: 0` (0ms Zero-Zombie guarantee verified live)
+  - `POST /api/kb/memories` -> HTTP `201` (`ADD`, `mem-9a0a2080-bea`) -> repeat -> HTTP `200` (`NOOP`) -> `DELETE` -> HTTP `200`
+- **Verified Exports Ready for Plan `006`:**
+  - `src/worker/llm/router.ts`: `createRoutedChatModel(env, { privacyMode })`, `resolveModelRouteConfig(env, opts)` (passes `vendorKey: "request"`, forces Workers AI Gemma 4 on `zdr`).
+  - `src/worker/kb/service.ts`: `createKbServiceDeps(env)`, `createDocumentUpload`, `deleteDocument`, `saveMemory`, `resolveMemoryConflict`, `deleteMemory`, `undoKbAuditAction`, `deleteByIdsBatched`.
+  - `src/worker/kb/retrieval.ts`: `hybridSearchKnowledge(deps, { query, topKDocs, topKMemories })`.
+  - `src/worker/kb/conflicts.ts`: `createLlmMemoryReconciler` uses `streamText` + `maxOutputTokens: 2048` (Invariant #8) and never guesses `SUPERSEDE` targets (Invariant #3).
+  - `src/shared/constants.ts`: `DEFAULT_AI_GATEWAY_ID = "agentic-executive-gw"`.
+  - `messages/en.json` & `messages/tr.json`: `252/252` exact 1:1 key parity; zero raw hex outside `tokens.css`/`index.html`.
+- **Quality Gates:**
+  - Blind Reviewer (`689d168a-d84d-45d5-bc4b-8a58ce7215a6`) -> `VERDICT: PASS` (0 `BLOCKER`, 0 `MAJOR`; all 8 prior `MAJOR` findings resolved in `3f1486d`).
+  - `biome check .`: `90` files, `0` errors, `0` warnings.
+  - `vitest run`: `9/9` test files, `31/31` tests passed (`6.54s`).
+  - `vite build`: Worker `4,025.92 kB` (`984.23 kB` gzip), Client `439.38 kB` (`119.10 kB` gzip).
+- **Commits:** `d206f5a` (WP1), `4d86c6d` (WP2), `e41b506` (WP3), `3f1486d` (review fixes).
