@@ -30,10 +30,11 @@ Non-negotiable constraints enforced by tests, hooks, CI, and Blind Reviewer audi
    Stay on Vercel AI SDK v7 (`ai@^7`) for compatibility with `createAI` (`agents/models/ai-sdk`) and `@langfuse/vercel-ai-sdk@6.2.0`. Pin exact versions for pre-1.0 packages (`agents`, `@cloudflare/ai-chat`). Do not install Zod v3 alongside Zod v4.
 
 10. **Expand-Contract D1 Migrations & Indexed Queries:**
-    Every `WHERE`/`JOIN`/foreign-key column in D1 must be indexed (Free Tier daily row-read limits hard-fail). All D1 migrations applied before `wrangler deploy` must be backward-compatible (expand-then-contract) so live Workers stay healthy during rollout. Keep preview D1/Vectorize IDs strictly isolated from production.
+    Every `WHERE`/`JOIN`/foreign-key column in D1 must be indexed (Free Tier daily row-read limits hard-fail). All D1 migrations applied before `wrangler deploy` must be backward-compatible (expand-then-contract) so live Workers stay healthy during rollout. Use one clean production Cloudflare stack in v1 (add a dedicated static `staging` environment post-v1 before multi-dev or live-customer scale).
 
 11. **Tiered Verification & Test Isolation Guardrails:**
-    - Use `Vitest 4` + `@cloudflare/vitest-plugin` (NOT `@cloudflare/vitest-pool-workers`). Storage isolation is **per test file** — clean up state in `beforeEach`/`afterEach`.
+    - Enforce `src/shared` / `src/client` / `src/worker` forbidden imports natively via Biome `noRestrictedImports` + `overrides`.
+    - Use `Vitest 4` + `@cloudflare/vitest-plugin` (NOT `@cloudflare/vitest-pool-workers`). Storage isolation is **per test file** — clean up state in `beforeEach`/`afterEach`. Pass JS ISO timestamps (`new Date().toISOString()`) as bound SQL params (fake timers do not affect SQLite `CURRENT_TIMESTAMP`), and use static top-level imports inside Worker/DO handlers during tests.
     - Run deterministic Tier-1 tests before any LLM-judge eval.
     - Never lower eval thresholds, skip failing tests, or weaken assertions inside the same change to force green CI.
     - Never pass `--no-verify` to `git commit` or `git push`.

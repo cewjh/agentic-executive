@@ -123,12 +123,13 @@ Pipeline: **Observe → Extract → Preview/Verify → Commit**
 ## 6. Observability, Testing, Evals & CI/CD
 
 - **Observability — Langfuse JS v6:** `@langfuse/otel`, `@langfuse/tracing`, `@langfuse/vercel-ai-sdk@6.2.0`, `@langfuse/client@6.2.0` (legacy `POST /api/public/ingestion` shut down Nov 16, 2026). On Workers, use **`BasicTracerProvider`** + `LangfuseSpanProcessor({ exportMode: "immediate", compression: "none" })` + **`ctx.waitUntil(forceFlush())`** (end stream spans in `onEnd`/`onError` before flush). Local dev uses **`langfuse-lite`** (zero-Docker SQLite emulator) to save the 50k units/mo Cloud Hobby quota.
-- **Tier 1 (Every PR, 5–15s, $0, Offline):** `Vitest 4` + **`@cloudflare/vitest-plugin@^1.1.0`** + `@msw/cloudflare` + AI SDK `MockLanguageModelV4` (tool schemas, HITL state machine, plugin toggles, D1/Vectorize lifecycle hydration).
-- **Tier 2/3 (Pure TS Evals + Live Monitoring):**
-  - **Pre-deploy / CI (`dataset.runExperiment()`):** `@langfuse/client@6.2.0` + `langfuse/experiment-action@v1.0.14` (deterministic TS trajectory/citation scorers + Langfuse-managed Ragas templates / Gemini judge).
-  - **Online Eval (Live Prod, Async):** Langfuse Managed Online Evaluators sampling ~10–20% of prod traces with zero user latency; failures promoted to golden datasets.
-  - **Security / Red-Team (Pre-release / Weekly):** **`Promptfoo` (`promptfoo redteam`)** targeting staging/preview HTTP endpoints (indirect prompt injection via PDF/image, jailbreaks, unauthorized tool calls).
-- **CI/CD:** GitHub Actions (`cloudflare/wrangler-action@v4`) as single authoritative pipeline — tiered gates → **`wrangler preview --name pr-N`** (isolated preview D1/Vectorize IDs + auth protection) → backward-compatible **expand-contract D1 migrations** → `wrangler deploy` → smoke E2E.
+- **Static & Boundaries:** `tsc --noEmit` + **Biome** (`noRestrictedImports` + `overrides` enforcing `src/shared` / `src/client` / `src/worker` forbidden imports natively — no custom AST boundary script).
+- **Tier 1 (Every PR, 5–15s, $0, Offline):** `Vitest 4` + **`@cloudflare/vitest-plugin@^1.1.0`** + `@msw/cloudflare` + AI SDK `MockLanguageModelV4` (tool schemas, HITL state machine, plugin toggles, D1/Vectorize lifecycle hydration; pass JS ISO timestamps as bound SQL params and use static top-level imports).
+- **Tier 2/3 (Lean v1 Pure-TS Evals + Smoke E2E):**
+  - **Pre-deploy Golden Evals (`dataset.runExperiment()`):** `@langfuse/client@6.2.0` (`evals/experiments/run.ts`, run manually or on prompt/RAG PRs via `langfuse/experiment-action@v1.0.14`) — **15–25 error-driven golden cases** + **10–15 paired adversarial & benign look-alike security cases** graded by **binary `PASS/FAIL` end-state code graders** + a **~25-line Gemini Faithfulness/Hallucination judge**.
+  - **Browser Smoke E2E:** **5–10 thin Playwright journeys** + `@axe-core/playwright` (Light/Dark, TR/EN zero-reload WS preservation, core Workspace/KB/HITL paths).
+  - **Post-v1 / Optional:** `Promptfoo redteam` automated CI scanner, Langfuse Managed Online Evaluators (enable via UI once live traffic exists), and a dedicated static `staging` environment.
+- **CI/CD (Direct-to-Cloudflare Iterative Deploy from Plan `003`):** Single clean production Cloudflare stack (D1, Vectorize `kb-docs`/`kb-memories`, R2, AI Gateway). GitHub Actions (`cloudflare/wrangler-action@v4`) runs Tier-1 `verify:fast && build` on PRs; `main` / manual runs expand-contract D1 migrations → `wrangler deploy` → live smoke check.
 
 ## 7. Ruled Out (Do Not Re-Propose)
 
@@ -152,14 +153,19 @@ Pipeline: **Observe → Extract → Preview/Verify → Commit**
 | **OpenTelemetry `NodeSDK` in Workers** | Targets Node.js 22+ and fails/bloats V8 isolates. |
 | **`@cloudflare/vitest-pool-workers`** | Superseded by `@cloudflare/vitest-plugin` on Vitest 4+. |
 | **Lefthook on Windows** | Global `core.hooksPath` conflicts and Windows EDR quarantining Go binaries. |
+| **`Promptfoo redteam` automated CI (v1)** | High token cost ($61–$1,239/run), slow, and over-refusal blindness; use paired adversarial/benign golden cases in v1. |
+| **Automated Langfuse Online Evaluators (v1)** | Zero signal before live traffic; enable post-v1 via Langfuse UI. |
+| **Per-PR Cloudflare preview DBs (v1)** | Cloudflare doesn't auto-isolate D1/R2/Vectorize/Workflows; use local Miniflare + single prod stack (add static `staging` post-v1). |
+| **`happy-dom` + RTL / `fast-check` (v1)** | `happy-dom` CVE history & duplicates Playwright; unnecessary overhead for solo v1. |
+| **`saved_skills` D1 table & `/api/skills`** | Static typed list in `src/shared/skills.ts` covers 4–5 starter skills with zero DB boilerplate. |
 
 ## 8. Milestone Roadmap
 
 1. **M1 — Repo Harness & Architecture Bootstrap (Complete):** Git hygiene, hooks, `AGENTS.md`, `docs/{NOW,ARCHITECTURE,INVARIANTS}.md`, `.agents/skills/*`, private GitHub repo.
 2. **M2 — UI/UX Design System & TR/EN i18n Spec (Complete):** Nordic Slate Light + Obsidian Command Dark, Precision Teal accent, `Geist` + `Geist Mono`, Layout A, deterministic Workload/Overdue math, and `Paraglide JS v3.5.1` in [`DESIGN.md`](./DESIGN.md).
 3. **M3 — Zero-History Implementation Plans & Build (Planned under `docs/plans/active/`):**
-   - `003-scaffold-and-foundation.md` — Scaffold, `src/shared/`, D1+FTS5 schema & seed, CI foundation
-   - `004-workspace-hub-and-marketplace.md` — OKLCH shell, `LocaleProvider`, `ExecutivePlugin` registry, Marketplace & Workspace Hub
-   - `005-knowledge-hub-and-workflows.md` — R2 uploads, `KnowledgeIngestWorkflow` + SSE, dual Vectorize RRF, 4-step conflict detection & KB Inspector
-   - `006-agent-core-hitl-and-genui.md` — `AIChatAgent` DO, `createAI`, 11 tools, deterministic 4-tier HITL, live traces & Executive Chat UI
-   - `007-observability-evals-and-live-ship.md` — Langfuse JS v6 / `langfuse-lite`, TS Experiments, Promptfoo red-team, Playwright/`axe-core` E2E & live deploy
+   - `003-scaffold-and-foundation.md` — Scaffold, `src/shared/` (incl. static `skills.ts`), D1+FTS5 schema & seed, Biome boundaries, prod CF provisioning, CI & initial live `wrangler deploy`
+   - `004-workspace-hub-and-marketplace.md` — OKLCH shell, `LocaleProvider`, `ExecutivePlugin` registry, Marketplace, Workspace Hub & live deploy
+   - `005-knowledge-hub-and-workflows.md` — R2 uploads, `KnowledgeIngestWorkflow` + SSE, dual Vectorize RRF, 4-step conflict detection, KB Inspector & live deploy
+   - `006-agent-core-hitl-and-genui.md` — `AIChatAgent` DO, `createAI`, 11 tools, deterministic 4-tier HITL, live traces, Executive Chat UI & live deploy
+   - `007-observability-evals-and-live-ship.md` — Langfuse JS v6 / `langfuse-lite`, lean TS Golden Experiments (code graders + paired security + thin Gemini Faithfulness judge), thin Playwright/`axe-core` E2E & final live verification

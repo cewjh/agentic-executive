@@ -9,7 +9,7 @@
 - **Typecheck / Lint:** `npm run typecheck && npm run lint` *(planned)*
 - **Test (Tier 1 fast):** `npm test` *(planned: `Vitest 4` + `@cloudflare/vitest-plugin` + `MockLanguageModelV4`)*
 - **Full Verify (required before commit/PR):** `npm run verify:fast` *(planned)*
-- **Evals (Tier 2/3):** `Langfuse` JS v6 Experiments (`dataset.runExperiment()`) + `Promptfoo redteam` *(planned)*
+- **Evals (Tier 2):** `Langfuse` JS v6 Experiments (`dataset.runExperiment()` + `langfuse-lite`; `Promptfoo redteam` & Online Evaluators post-v1) *(planned)*
 
 ## 2. Planned Repository Map & Hard Boundaries
 - `src/client/`: React 19 + Vite SPA (Chat, Level-1 Static GenUI cards, Marketplace, Workspace Hub, KB Inspector).
@@ -17,7 +17,7 @@
 - `src/plugins/`: Typed `ExecutivePlugin` modules (`workspace-hub`, `knowledge-hub`, `web-research`) backed by D1 `installed_plugins`.
 - `src/shared/`: Pure TypeScript types, Zod v4 schemas, workload/overdue math, `Intl` helpers, and HITL risk-tier types shared by client and worker.
 - `migrations/`: Expand-contract D1 SQL migrations (indexed `WHERE`/`JOIN`/FK columns).
-- `evals/`: Pure-TS Langfuse experiment scripts and Promptfoo red-team configs.
+- `evals/`: Pure-TS Langfuse golden dataset & experiment script (binary code graders + paired security cases + thin Gemini Faithfulness judge).
 - **Forbidden imports:**
   - `src/shared/` must never import React/DOM, Hono, or Cloudflare Worker bindings.
   - `src/client/` must never import `src/worker/` or `src/plugins/` server implementations (communicate via HTTP/WebSocket API and `src/shared/` types).

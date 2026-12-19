@@ -1,31 +1,34 @@
 ---
 name: testing-qa
-description: Use when writing tests, running verification gates, setting up local Langfuse tracing, or performing E2E, RAG/agent eval, or red-team QA.
+description: Use when writing tests, running verification gates, setting up local Langfuse tracing, or performing E2E or RAG/agent golden evals.
 ---
 
 # Testing & QA — Agentic Executive
 
-Match verification layers to the repository's pure TypeScript + Cloudflare Workers + Langfuse JS v6 stack. Never run slow E2E or paid LLM judges in `pre-commit`.
+Match verification layers to the repository's lean pure-TypeScript + Cloudflare Workers + Langfuse JS v6 stack. Never run slow E2E or paid LLM judges in `pre-commit`.
 
 ## 1. Tier 1 — Deterministic (`pre-commit` / Every PR, 5–15s, $0, Offline)
-- **Tools:** `tsc --noEmit`, lint, **`Vitest 4`** + **`@cloudflare/vitest-plugin@^1.1.0`** + **`@msw/cloudflare`** + Vercel AI SDK **`MockLanguageModelV4`**.
+- **Static & Boundaries:** `tsc --noEmit` + **`Biome`** (`noRestrictedImports` + `overrides` enforces `src/shared` / `src/client` / `src/worker` forbidden imports natively — no custom AST boundary script).
+- **Tests:** **`Vitest 4`** + **`@cloudflare/vitest-plugin@^1.1.0`** + **`@msw/cloudflare`** + Vercel AI SDK **`MockLanguageModelV4`**.
 - **Scope:**
-  - Tool-call Zod v4 schemas, HITL risk-tier gating (Tier 0–3), plugin enable/disable isolation, graceful degradation when optional `Web Research` key is missing.
+  - Tool-call Zod v4 schemas, deterministic HITL gating (Tier 0–3), plugin enable/disable isolation, graceful degradation when optional `Web Research` key is missing, Workload/Overdue math, TR/EN `Intl` helpers.
   - Embedding prefix rules (`embeddinggemma-2` text vs media) and D1 tombstone + `status = 'active'` hydration over Vectorize reads.
-  - Remember `@cloudflare/vitest-plugin` uses **per-file** storage isolation — clean up D1/DO/R2 state in `beforeEach`/`afterEach`.
+  - **`@cloudflare/vitest-plugin` rules:** per-file storage isolation (clean up D1/DO/R2 in `beforeEach`/`afterEach`); pass JS ISO timestamps as bound SQL params (fake timers do not affect SQLite `CURRENT_TIMESTAMP`); use static top-level imports inside Worker/DO handlers.
   - Never use legacy `@cloudflare/vitest-pool-workers` or `fetchMock` from `cloudflare:test`.
 
-## 2. Tier 2 — Integration, Preview E2E & Conditional Quality Evals (PR CI)
-- **Local tracing:** Use **`langfuse-lite`** (`npx -y langfuse-lite serve`) during local dev and smoke tests so Cloud Hobby quota (50k units/mo) stays untouched.
-- **UI & API Smoke:** **`Playwright`** against **`wrangler preview --name pr-N`** (isolated preview D1/Vectorize IDs, auth-protected) checking core Chat, Workspace Hub, KB Inspector, live status pills, HITL cards, and zero console/`>=400` errors.
-- **Pre-deploy Agent & RAG Evals (when `src/worker/`, prompts, or RAG code change — ONLY after Tier 1 passes):**
-  - Pure-TS **`@langfuse/client@6.2.0`** `dataset.runExperiment()` executed via **`langfuse/experiment-action@v1.0.14`**.
-  - Deterministic TS scorers (tool sequence, argument validity, citation presence, latency budget) + Langfuse-managed Ragas templates / thin Gemini judge (never send private prod traces to unpaid Gemini Free Tier).
-  - Never sample traces during experiments (100% sampling required so items are not dropped).
+## 2. Tier 2 — Thin Browser Smoke E2E & Golden Evals
+- **Local tracing:** Use **`langfuse-lite`** (`npx -y langfuse-lite serve`) during local dev and manual trace review (20–50 real traces beat premature judges).
+- **Thin Browser Smoke E2E (5–10 critical journeys):** **`Playwright`** + **`@axe-core/playwright`** against local built Worker (`createTestHarness()`) or the live `workers.dev` URL (Light/Dark AA contrast, TR/EN zero-reload WS preservation, Workspace/KB/HITL flows, `0` console / `>=400` errors). Skip maintaining a duplicate `happy-dom` + RTL suite.
+- **Pre-deploy Golden Evals (`npm run eval:experiment`, manual or prompt/RAG PRs — ONLY after Tier 1 passes):**
+  - Pure-TS **`@langfuse/client@6.2.0`** `dataset.runExperiment()` (100% sampling) with:
+    - **15–25 error-driven golden cases** graded by **binary `PASS/FAIL` end-state code graders** (DB outcome, HITL pause, zero-zombie leakage, post-RAG reply language — not brittle exact tool-call sequences).
+    - **10–15 paired adversarial & benign look-alike security cases** (prevents over-refusal blindness).
+    - **Thin ~25-line Gemini Faithfulness/Hallucination judge** (binary `PASS/FAIL` + reason; never send private prod traces to unpaid Gemini Free Tier).
 
-## 3. Tier 3 — Nightly / Pre-Release & Live Monitoring
-- **Security / Red-Teaming:** **`Promptfoo` (`promptfoo redteam`)** against staging/preview HTTP endpoints testing indirect prompt injection (PDF/image uploads), jailbreaks, and unauthorized tool invocation (`PROMPTFOO_DISABLE_TELEMETRY=1`).
-- **Online Eval (Live Prod, Async):** Langfuse Managed Online Evaluators sampling ~10–20% of prod traces with zero user latency; promote real failures to golden datasets.
+## 3. Post-v1 / Optional (Do Not Add in v1)
+- Automated **`Promptfoo redteam`** CI scans (high cost & over-refusal blindness) — defer to post-v1 manual audit if needed.
+- Automated **Langfuse Managed Online Evaluators** — enable via Langfuse UI post-launch once real traffic exists.
+- Dedicated static `staging` environment / per-PR preview DBs — add only when live users or a 2nd developer arrive.
 
 ## 4. Non-Negotiable Guardrails
 - **Deterministic gate first:** Never invoke LLM judges if lint, typecheck, schema, or unit tests fail.
