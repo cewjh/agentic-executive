@@ -57,4 +57,4 @@
   - `orchestrate-work` — subagent routing, Blind Reviewer gate, fix loops
   - `git-workflow` — branches, atomic commits, pre-commit checks
   - `handoff` — update `NOW.md` and archive plans for clean session resets
-  - `testing-qa` — tiered Vitest 4, Playwright, Langfuse v6, and Promptfoo QA
+  - `testing-qa` — tiered Vitest 4, Playwright, and Langfuse v6 QA (`Promptfoo` post-v1)

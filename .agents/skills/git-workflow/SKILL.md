@@ -16,4 +16,4 @@ Keep git history atomic, verifiable, and safe on Windows + CI.
    - Run Tier-1 verification when `package.json` exists.
    - **Never pass `--no-verify`** to `git commit` or `git push`.
 4. **Plan Sync:** Check off the matching `[x]` item in `docs/plans/active/<slug>.md` after each verified commit.
-5. **PR & CI:** Open PRs targeting `main`; wait for GitHub Actions Tier-1/Tier-2 checks and `wrangler preview` verification before merging.
+5. **PR & CI:** Open PRs targeting `main`; wait for GitHub Actions Tier-1 (`verify:fast && build`) and conditional Tier-2 evals on prompt/RAG changes before merging. Merges to `main` run expand-contract D1 migrations + `wrangler deploy` + live smoke check (no per-PR `wrangler preview` stacks in v1).

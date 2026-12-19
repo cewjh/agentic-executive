@@ -4,7 +4,7 @@
 - **Goal:** Wire the live **`ExecutiveChatAgent`** (`@cloudflare/ai-chat` `AIChatAgent` DO w/ `chatRecovery = true`), reusing the shared **`src/worker/llm/router.ts`** (`createAI` + AI Gateway: `gemini-3.5-flash-lite` Primary -> `@cf/google/gemma-4-26b-a4b-it` Fallback), dynamic plugin tool assembly across all 3 plugins (`workspace-hub`, `knowledge-hub`, `web-research` w/ graceful BYOK degradation — **11 tools** total), bilingual system prompt + **post-RAG reply-language anchor**, multimodal R2 attachment handling + base64 history stripping, deterministic server-side **4-tier HITL engine**, and the full **Executive Chat UI** (semantic live status trace pills, Level-1 Static GenUI inline cards, Tier 1-3 HITL cards with immutable receipts, Skill starters, and 2-way Split Side-Pane sync).
 - **Non-Goals (Do Not Build):**
   - No Google A2UI or Phase-2 `json-render` briefing surface (Level-1 Static GenUI only in v1).
-  - No Langfuse OTel spans, golden eval scripts, Promptfoo red-team, or live production ship (Plan `007`).
+  - No Langfuse OTel spans, golden eval scripts, or final release audit (Plan `007`), and no `Promptfoo redteam` (post-v1).
   - No external MCP client/server mesh for first-party tools.
 
 ## 2. Environment & Locked Decisions
