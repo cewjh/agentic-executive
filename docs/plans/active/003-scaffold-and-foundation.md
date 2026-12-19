@@ -35,7 +35,8 @@
   - `src/shared/types.ts`, `src/shared/schemas.ts`, `src/shared/workload.ts`, `src/shared/i18n/format.ts`, `src/shared/constants.ts`, `src/shared/index.ts`
   - `src/shared/workload.test.ts`, `src/shared/i18n/format.test.ts`
   - `migrations/0001_initial_schema.sql`
-  - `src/worker/env.ts`, `src/worker/db/seed.ts`, `src/worker/db/queries.ts`, `src/worker/index.ts`, `src/worker/agents/executive-chat-agent.ts` (minimal stub), `src/worker/workflows/kb-ingest-workflow.ts` (minimal stub)
+  - `src/worker/env.ts`, `src/worker/db/seed.ts`, `src/worker/db/queries.ts`, `src/worker/index.ts`, `src/worker/agent/executive-chat-agent.ts` (minimal stub), `src/worker/workflows/kb-ingest-workflow.ts` (minimal stub)
+  - `migrations/seed.sql` (idempotent relative-date SQLite seed using `date('now', '-2 days')`)
   - `tests/worker/health-and-db.worker.test.ts`
   - `src/client/main.tsx`, `src/client/App.tsx`, `src/client/index.css`
   - `.github/workflows/ci.yml`
@@ -63,6 +64,7 @@
     "binding": "ASSETS"
   },
   "ai": { "binding": "AI" },
+  "vars": { "ENVIRONMENT": "production" },
   "durable_objects": {
     "bindings": [{ "name": "ExecutiveChatAgent", "class_name": "ExecutiveChatAgent" }]
   },
@@ -84,6 +86,9 @@
     "durable_objects": {
       "bindings": [{ "name": "ExecutiveChatAgent", "class_name": "ExecutiveChatAgent" }]
     },
+    "workflows": [
+      { "name": "kb-ingest-workflow", "binding": "KB_INGEST_WORKFLOW", "class_name": "KnowledgeIngestWorkflow" }
+    ],
     "d1_databases": [
       { "binding": "DB", "database_name": "agentic-executive-preview-db", "database_id": "<PREVIEW_D1_ID>", "migrations_dir": "migrations" }
     ],
@@ -126,11 +131,11 @@
 - `users`: `id TEXT PK`, `name TEXT NOT NULL`, `email TEXT NOT NULL UNIQUE`, `role TEXT NOT NULL`, `department TEXT NOT NULL`, `weekly_capacity_hours REAL NOT NULL DEFAULT 40`, `avatar_initials TEXT NOT NULL`, `status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived','deleted'))`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`. Index: `idx_users_status`.
 - `tasks`: `id TEXT PK`, `key TEXT NOT NULL UNIQUE` (e.g. `ENG-42`), `title TEXT NOT NULL`, `description TEXT NOT NULL DEFAULT ''`, `status TEXT NOT NULL CHECK (status IN ('backlog','todo','in_progress','in_review','done','cancelled'))`, `priority TEXT NOT NULL CHECK (priority IN ('p0','p1','p2','p3'))`, `assignee_id TEXT REFERENCES users(id)`, `estimated_hours REAL NOT NULL DEFAULT 4`, `due_date TEXT` (`YYYY-MM-DD`), `record_state TEXT NOT NULL DEFAULT 'active' CHECK (record_state IN ('active','deleted'))`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`. Indexes: `idx_tasks_assignee`, `idx_tasks_status`, `idx_tasks_due_date`, `idx_tasks_record_state`.
 - `installed_plugins`: `id TEXT PK` (`workspace-hub | knowledge-hub | web-research`), `enabled INTEGER NOT NULL DEFAULT 1`, `config_json TEXT NOT NULL DEFAULT '{}'`, `updated_at TEXT NOT NULL`.
-- `kb_documents`: `id TEXT PK`, `doc_family_id TEXT NOT NULL`, `version_ordinal INTEGER NOT NULL DEFAULT 1`, `title TEXT NOT NULL`, `filename TEXT NOT NULL`, `mime_type TEXT NOT NULL`, `size_bytes INTEGER NOT NULL`, `r2_key TEXT NOT NULL`, `content_hash TEXT NOT NULL`, `chunk_count INTEGER NOT NULL DEFAULT 0`, `workflow_id TEXT`, `status TEXT NOT NULL CHECK (status IN ('indexing','active','superseded','deleted','failed'))`, `error_code TEXT`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`. Indexes: `idx_kb_docs_status`, `idx_kb_docs_family`, `idx_kb_docs_hash`.
+- `kb_documents`: `id TEXT PK`, `doc_family_id TEXT NOT NULL`, `version_ordinal INTEGER NOT NULL DEFAULT 1`, `title TEXT NOT NULL`, `filename TEXT NOT NULL`, `mime_type TEXT NOT NULL`, `size_bytes INTEGER NOT NULL`, `r2_key TEXT NOT NULL`, `content_hash TEXT NOT NULL`, `chunk_count INTEGER NOT NULL DEFAULT 0`, `workflow_id TEXT`, `status TEXT NOT NULL CHECK (status IN ('indexing','active','superseded','deleted','failed'))`, `error_code TEXT`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`. Indexes: `idx_kb_docs_status`, `idx_kb_docs_family`, `idx_kb_docs_hash`, `idx_kb_docs_workflow`.
 - `kb_document_chunks`: `id TEXT PK` (`${docId}:${chunkIndex}`), `document_id TEXT NOT NULL REFERENCES kb_documents(id)`, `chunk_index INTEGER NOT NULL`, `content TEXT NOT NULL`, `heading TEXT`, `token_estimate INTEGER NOT NULL`, `status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','superseded','deleted'))`, `created_at TEXT NOT NULL`. Indexes: `idx_kb_chunks_doc`, `idx_kb_chunks_status`.
-- `kb_document_chunks_fts`: `VIRTUAL TABLE USING fts5(chunk_id UNINDEXED, content, heading, tokenize='unicode61')` + insert/delete/update sync triggers (or explicit write helpers inside Worker batch).
-- `kb_memories`: `id TEXT PK`, `kind TEXT NOT NULL CHECK (kind IN ('fact','preference','rule','episode'))`, `content TEXT NOT NULL`, `content_hash TEXT NOT NULL`, `source TEXT NOT NULL`, `supersedes_id TEXT REFERENCES kb_memories(id)`, `conflict_with_id TEXT REFERENCES kb_memories(id)`, `status TEXT NOT NULL CHECK (status IN ('active','pending_conflict','superseded','deleted'))`, `expires_at TEXT`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`, `last_used_at TEXT`. Indexes: `idx_kb_memories_status`, `idx_kb_memories_hash`, `idx_kb_memories_kind`.
-- `kb_memories_fts`: `VIRTUAL TABLE USING fts5(memory_id UNINDEXED, content, tokenize='unicode61')`.
+- `kb_document_chunks_fts`: `VIRTUAL TABLE USING fts5(chunk_id UNINDEXED, content, heading, tokenize='unicode61')`. **FTS5 Sync Contract (Locked):** Use **NO SQLite triggers**; all FTS5 inserts/deletes/updates are performed explicitly inside Worker `DB.batch([...])` calls so writes never duplicate or drift.
+- `kb_memories`: `id TEXT PK`, `kind TEXT NOT NULL CHECK (kind IN ('fact','preference','rule','episode'))`, `content TEXT NOT NULL`, `content_hash TEXT NOT NULL`, `source TEXT NOT NULL`, `supersedes_id TEXT REFERENCES kb_memories(id)`, `conflict_with_id TEXT REFERENCES kb_memories(id)`, `status TEXT NOT NULL CHECK (status IN ('active','pending_conflict','superseded','deleted'))`, `expires_at TEXT`, `created_at TEXT NOT NULL`, `updated_at TEXT NOT NULL`, `last_used_at TEXT`. Indexes: `idx_kb_memories_status`, `idx_kb_memories_hash`, `idx_kb_memories_kind`, `idx_kb_memories_supersedes`, `idx_kb_memories_conflict`.
+- `kb_memories_fts`: `VIRTUAL TABLE USING fts5(memory_id UNINDEXED, content, tokenize='unicode61')` (synced explicitly via Worker `DB.batch([...])`, **no SQLite triggers**).
 - `audit_actions`: `id TEXT PK`, `entity_type TEXT NOT NULL`, `entity_id TEXT NOT NULL`, `action TEXT NOT NULL`, `previous_state_json TEXT`, `new_state_json TEXT`, `undone_at TEXT`, `summary_code TEXT NOT NULL`, `summary_params_json TEXT NOT NULL DEFAULT '{}'`, `created_at TEXT NOT NULL`. Indexes: `idx_audit_entity`, `idx_audit_created`.
 - `saved_skills`: `id TEXT PK`, `title_key TEXT NOT NULL`, `prompt_template TEXT NOT NULL`, `mode TEXT NOT NULL CHECK (mode IN ('instant_briefing','composer_template'))`, `required_plugins_json TEXT NOT NULL DEFAULT '[]'`, `sort_order INTEGER NOT NULL DEFAULT 0`.
 
@@ -142,7 +147,8 @@
   - `computeMemberWorkload(user: { id: string; weeklyCapacityHours: number }, tasks: TaskSummary[]): MemberWorkload` (`Math.round((activeHours / Math.max(1, weeklyCapacityHours)) * 100)`, `estimatedHours ?? 4`).
   - `getWorkloadBand(pct: number): 'available' | 'near_capacity' | 'overloaded' | 'critical'` (`0-74 | 75-99 | 100-110 | >110`).
 - `src/shared/i18n/format.ts`: `getBcp47(locale)`, `formatDate`, `formatRelativeDays`, `formatPercent`, `formatCurrency`, `toLocaleUpper`, `toLocaleLower`, `formatTaskCount` (Turkish `"1 görev"` / `"5 görev"`, never `"5 görevler"`).
-- `src/shared/schemas.ts`: Zod v4 schemas for `UserSchema`, `TaskSchema`, `PluginSchema`, `KbDocumentSchema`, `KbMemorySchema`, `AuditActionSchema`, `HitlDecisionSchema`, `NeutralMessageSchema` (`{ code, params }`).
+- `src/shared/schemas.ts`: Zod v4 schemas for `UserSchema`, `TaskSchema`, `PluginSchema`, `SavedSkillSchema`, `KbDocumentSchema`, `KbMemorySchema`, `KbUploadResponseSchema`, `KbIngestEventSchema`, `KbSearchRequestSchema`, `KbSearchResultSchema`, `AuditActionSchema`, `HitlDecisionSchema`, `NeutralMessageSchema` (`{ code, params }`).
+- `src/worker/env.ts` & `.dev.vars.example`: Document `ENVIRONMENT` (`production | preview | local`), `AI_GATEWAY_ID` (optional, default `"default"`), `GEMINI_API_KEY` (optional when using Gateway BYOK), `WEB_SEARCH_API_KEY` (optional; graceful degradation), `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_BASE_URL` (optional; no-op when absent), and `PREVIEW_AUTH_TOKEN` (optional preview gate).
 
 ### 5.6 `package.json` Scripts
 - `"prepare": "node scripts/setup-hooks.mjs"` (skips cleanly when `process.env.CI` is set; runs `git config core.hooksPath .githooks` locally)
@@ -156,7 +162,7 @@
 - `"test:worker": "vitest run --project worker"`
 - `"verify:fast": "npm run typecheck && npm run lint && npm test"`
 - `"db:migrate:local": "wrangler d1 migrations apply DB --local"`
-- `"db:seed:local": "wrangler d1 execute DB --local --file=... (or HTTP/CLI seed helper)"`
+- `"db:seed:local": "wrangler d1 execute DB --local --file=migrations/seed.sql"`
 - `"cf-typegen": "wrangler types"`
 
 ### 5.7 Demo Seed Contract (`src/worker/db/seed.ts`)
@@ -171,15 +177,16 @@
   - Files: `src/shared/**`
   - Proof: `npm run test:unit` passes (edge cases: `capacity = 0`, missing `estimatedHours`, UTC midnight, Turkish `i`/`İ`/`ı`/`I` casing, `"5 görev"` pluralization).
 - [ ] **Commit 3:** `feat(db): add D1 initial schema with FTS5 indexes and relative-date demo seed`
-  - Files: `migrations/0001_initial_schema.sql`, `src/worker/db/seed.ts`, `src/worker/db/queries.ts`
+  - Files: `migrations/0001_initial_schema.sql`, `migrations/seed.sql`, `src/worker/db/seed.ts`, `src/worker/db/queries.ts`
   - Proof: `npm run db:migrate:local` succeeds cleanly; idempotent seed check via `tests/worker/health-and-db.worker.test.ts`.
 - [ ] **Commit 4:** `feat(worker): add Hono health endpoint, agent/workflow stubs, and minimal React SPA`
-  - Files: `src/worker/env.ts`, `src/worker/index.ts`, `src/worker/agents/executive-chat-agent.ts`, `src/worker/workflows/kb-ingest-workflow.ts`, `src/client/main.tsx`, `src/client/App.tsx`, `src/client/index.css`, `tests/worker/health-and-db.worker.test.ts`
+  - Files: `src/worker/env.ts`, `src/worker/index.ts`, `src/worker/agent/executive-chat-agent.ts`, `src/worker/workflows/kb-ingest-workflow.ts`, `src/client/main.tsx`, `src/client/App.tsx`, `src/client/index.css`, `tests/worker/health-and-db.worker.test.ts`
   - Proof: `npm run verify:fast && npm run build` passes; `/api/health` returns `{ ok: true, env, db: true }`.
 - [ ] **Commit 5:** `ci(github): add Tier-1 verify and Wrangler preview workflow plus update AGENTS.md commands`
   - Files: `.github/workflows/ci.yml`, `AGENTS.md`
   - Proof: Valid YAML syntax; `AGENTS.md` remains `< 150` lines; `npm run verify:fast` green.
 - [ ] **Commit 6 (Final):** Archive `003-scaffold-and-foundation.md` to `docs/plans/archive/`, sync any discovered versions/paths into Plans `004`–`007` and `docs/NOW.md`.
+  - Proof: Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
 
 ## 7. Pitfalls & Platform Guardrails
 - Omit `assets.directory` from `wrangler.jsonc`; keep `run_worker_first: ["/api/*", "/agents/*"]`.

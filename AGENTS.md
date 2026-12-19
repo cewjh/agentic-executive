@@ -15,7 +15,7 @@
 - `src/client/`: React 19 + Vite SPA (Chat, Level-1 Static GenUI cards, Marketplace, Workspace Hub, KB Inspector).
 - `src/worker/`: Single Cloudflare Worker entry — Hono API routes, `AIChatAgent` Durable Object, Cloudflare Workflows (`toMarkdown` + ingestion), `createAI` + AI Gateway routing, Langfuse OTel (`BasicTracerProvider`).
 - `src/plugins/`: Typed `ExecutivePlugin` modules (`workspace-hub`, `knowledge-hub`, `web-research`) backed by D1 `installed_plugins`.
-- `src/shared/`: Pure TypeScript types, Zod v4 schemas, HITL risk-tier helpers, and constants shared by client and worker.
+- `src/shared/`: Pure TypeScript types, Zod v4 schemas, workload/overdue math, `Intl` helpers, and HITL risk-tier types shared by client and worker.
 - `migrations/`: Expand-contract D1 SQL migrations (indexed `WHERE`/`JOIN`/FK columns).
 - `evals/`: Pure-TS Langfuse experiment scripts and Promptfoo red-team configs.
 - **Forbidden imports:**

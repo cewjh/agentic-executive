@@ -1,14 +1,14 @@
 # Plan 006: Agent Core (`AIChatAgent`), Tools, HITL Engine & Executive Chat UI
 
 ## 1. Objective & Explicit Non-Goals
-- **Goal:** Wire the live **`ExecutiveChatAgent`** (`@cloudflare/ai-chat` `AIChatAgent` DO w/ `chatRecovery = true`), **`createAI`** (`agents/models/ai-sdk`) + AI Gateway routing (`gemini-3.5-flash-lite` Primary -> `@cf/google/gemma-4-26b-a4b-it` Fallback), dynamic plugin tool assembly across all 3 plugins (`workspace-hub`, `knowledge-hub`, `web-research` w/ graceful BYOK degradation), bilingual system prompt + **post-RAG reply-language anchor**, multimodal R2 attachment handling + base64 history stripping, deterministic server-side **4-tier HITL engine**, and the full **Executive Chat UI** (semantic live status trace pills, Level-1 Static GenUI inline cards, Tier 1-3 HITL cards with immutable receipts, Skill starters, and 2-way Split Side-Pane sync).
+- **Goal:** Wire the live **`ExecutiveChatAgent`** (`@cloudflare/ai-chat` `AIChatAgent` DO w/ `chatRecovery = true`), reusing the shared **`src/worker/llm/router.ts`** (`createAI` + AI Gateway: `gemini-3.5-flash-lite` Primary -> `@cf/google/gemma-4-26b-a4b-it` Fallback), dynamic plugin tool assembly across all 3 plugins (`workspace-hub`, `knowledge-hub`, `web-research` w/ graceful BYOK degradation — **11 tools** total), bilingual system prompt + **post-RAG reply-language anchor**, multimodal R2 attachment handling + base64 history stripping, deterministic server-side **4-tier HITL engine**, and the full **Executive Chat UI** (semantic live status trace pills, Level-1 Static GenUI inline cards, Tier 1-3 HITL cards with immutable receipts, Skill starters, and 2-way Split Side-Pane sync).
 - **Non-Goals (Do Not Build):**
   - No Google A2UI or Phase-2 `json-render` briefing surface (Level-1 Static GenUI only in v1).
   - No Langfuse OTel spans, golden eval scripts, Promptfoo red-team, or live production ship (Plan `007`).
   - No external MCP client/server mesh for first-party tools.
 
 ## 2. Environment & Locked Decisions
-- **Pre-Flight Sync:** Read archived `003`, `004`, and `005` plans to verify exact `src/plugins/`, `src/worker/kb/`, `src/worker/routes/workspace.ts`, and `src/client/components/ui/` exports before dispatching WPs.
+- **Pre-Flight Sync:** Read archived `003`, `004`, and `005` plans to verify exact `src/plugins/`, `src/worker/llm/router.ts`, `src/worker/kb/`, `src/worker/workspace/service.ts`, and `src/client/components/ui/` exports before dispatching WPs.
 - **Exact Imports (`agents@0.37.1` + `@cloudflare/ai-chat@0.13.0` + `ai@^7.1.15`):**
   - `import { createAI } from "agents/models/ai-sdk";`
   - `import { AIChatAgent } from "@cloudflare/ai-chat";` (NEVER `agents/ai-chat-agent` — throws deprecation error!)
@@ -37,7 +37,6 @@
 
 ## 4. Strict File Scope
 - **Create:**
-  - `src/worker/agent/model-router.ts` (`createAI` + AI Gateway + BYOK/`vendorKey` + privacy-mode guard + fallback)
   - `src/worker/agent/prompts.ts` (stable bilingual system prompt + post-RAG reply-language anchor + Skill prompts)
   - `src/worker/agent/hitl-policy.ts` (deterministic argument/blast-radius risk evaluator returning `'not-applicable' | 'approved' | 'user-approval'` + dry-run summary `{ code, params }`)
   - `src/worker/agent/history-hygiene.ts` (strips/summarizes prior-turn base64 image payloads)
@@ -50,7 +49,7 @@
   - `src/client/features/chat/ExecutiveChatView.tsx`, `MessageList.tsx`, `ActivityTracePill.tsx`, `Composer.tsx`, `AttachmentTray.tsx`, `SkillStarters.tsx`, `ThreadList.tsx`
   - `src/client/features/chat/cards/TaskCard.tsx`, `TeamWorkloadCard.tsx`, `KnowledgeIngestCard.tsx`, `UndoReceiptBar.tsx`, `PlanPreviewCard.tsx`, `DestructiveImpactCard.tsx`, `ConflictMemoryCard.tsx`, `WebSourcesCard.tsx`
 - **Modify:**
-  - `src/worker/agents/executive-chat-agent.ts` (replace stub with full `AIChatAgent`)
+  - `src/worker/agent/executive-chat-agent.ts` (replace stub with full `AIChatAgent`, reusing `src/worker/llm/router.ts`)
   - `src/plugins/workspace-hub/index.ts`, `src/plugins/knowledge-hub/index.ts`, `src/plugins/web-research/index.ts` (wire `createTools`)
   - `src/worker/index.ts` (mount `routeAgentRequest` on `/agents/*` and `/api/chat/attachments`)
   - `src/client/App.tsx`, `src/client/components/shell/LeftRail.tsx`, `src/client/components/shell/SplitSidePane.tsx`
@@ -61,15 +60,15 @@
 
 ## 5. Exact Contracts, Schemas & Symbols
 
-### 5.1 Intent-Shaped Tool Catalog (10 Tools Across 3 Plugins)
-- **`workspace-hub` (6 tools):**
+### 5.1 Intent-Shaped Tool Catalog (11 Tools Across 3 Plugins)
+- **`workspace-hub` (6 tools — calling `src/worker/workspace/service.ts`):**
   - `workspace_search` (Tier 0): Search tasks & members in one call with human-readable keys (`ENG-42`).
   - `workspace_get_member_workload` (Tier 0): Calls shared `src/shared/workload.ts` (never LLM-estimated!).
   - `workspace_upsert_task` (Tier 1 single reversible write w/ `[Undo]` receipt; Tier 2 if batch).
   - `workspace_manage_member` (Tier 1 create/update; Tier 3 if removal w/ active/overdue P0 tasks).
   - `workspace_bulk_reassign` (Tier 2 inline editable Plan Preview Card w/ checkboxes + diffs).
   - `workspace_delete_preview` (Tier 0 server dry-run blast-radius helper feeding Tier-3 card).
-- **`knowledge-hub` (3 tools + attachment ingestion helper):**
+- **`knowledge-hub` (4 tools):**
   - `kb_search` (Tier 0): Calls `hybridSearchKnowledge` (`kb-docs` + `kb-memories` + FTS5 RRF + D1 active hydration).
   - `kb_save_memory` (Tier 1 fast-path `ADD` / `NOOP` w/ `[Undo]`; Tier 2 `CONFLICT` card when contradiction detected).
   - `kb_delete_item` (Tier 1 single soft-delete memory w/ `[Undo]`; Tier 3 if deleting a document with chunks/citations).
@@ -89,17 +88,23 @@
 - Invoice/policy PDF -> visual Q&A + 1-click `[Ingest into Knowledge Hub]` button triggering `KnowledgeIngestWorkflow`.
 - Dashboard anomaly screenshot -> reads metrics + checks KB + drafts P1 task card.
 
+### 5.4 Chat Attachments API Contract (`/api/chat/attachments`)
+- `POST /api/chat/attachments` (`multipart/form-data`, fields: `sessionId`, `file`): validates MIME (`image/png`, `image/jpeg`, `image/webp`, `application/pdf`, `text/plain`, `text/markdown`, `.docx`, `.xlsx`, `.csv`, `.pptx` for native Gemini chat analysis) and size (`<= 10 MiB` PDF/text, `<= 4 MiB` images/Office); stores in `KB_BUCKET` at `chat-attachments/${sessionId}/${fileId}`; returns `{ fileId, r2Key, filename, mimeType, sizeBytes }`.
+- `GET /api/chat/attachments/:sessionId/:fileId`: streams stored binary from `KB_BUCKET` with `Content-Type` and `Cache-Control: private, max-age=3600`.
+- `DELETE /api/chat/attachments/:sessionId/:fileId`: deletes draft attachment from `KB_BUCKET`.
+
 ## 6. Atomic Commit Sequence
-- [ ] **Commit 1 (WP1):** `feat(agent): add createAI router, bilingual prompts, history hygiene, and HITL policy`
-  - Files: `src/worker/agent/model-router.ts`, `prompts.ts`, `hitl-policy.ts`, `history-hygiene.ts` + unit tests (`*.test.ts`)
-  - Proof: `npm run test:unit` verifies `vendorKey` selection, confidential ZDR guard (never spills to unpaid Gemini), post-RAG reply-language anchor, base64 stripping, and Tier 0-3 policy classification.
-- [ ] **Commit 2 (WP2):** `feat(agent): wire ExecutiveChatAgent DO, 10 plugin tools, attachments, and HITL approval test`
-  - Files: `src/worker/agents/executive-chat-agent.ts`, `src/worker/agent/tools/*`, `src/worker/routes/chat-attachments.ts`, `src/plugins/*/index.ts`, `src/worker/index.ts`, `tests/worker/agent-hitl.worker.test.ts`
+- [ ] **Commit 1 (WP1):** `feat(agent): add bilingual prompts, history hygiene, and HITL policy`
+  - Files: `src/worker/agent/prompts.ts`, `hitl-policy.ts`, `history-hygiene.ts` + unit tests (`*.test.ts`)
+  - Proof: `npm run test:unit` verifies post-RAG reply-language anchor, base64 stripping, and Tier 0-3 policy classification.
+- [ ] **Commit 2 (WP2):** `feat(agent): wire ExecutiveChatAgent DO, 11 plugin tools, attachments, and HITL approval test`
+  - Files: `src/worker/agent/executive-chat-agent.ts`, `src/worker/agent/tools/*`, `src/worker/routes/chat-attachments.ts`, `src/plugins/*/index.ts`, `src/worker/index.ts`, `tests/worker/agent-hitl.worker.test.ts`
   - Proof: `npm run test:worker` verifies `ai@^7` + `@cloudflare/ai-chat@0.13.0` approval handshake, plugin-disabled tool exclusion, `web_search` graceful degradation, and `chatRecovery = true` class field.
 - [ ] **Commit 3 (WP3):** `feat(chat): build Executive Chat UI, live trace pills, Static GenUI, and Tier 1-3 HITL cards`
   - Files: `src/client/features/chat/**`, `src/client/App.tsx`, `src/client/components/shell/*`, `messages/*.json`
   - Proof: `npm run verify:fast && npm run build` passes; TR/EN catalog parity check green; Tier-3 card uses distinct crimson-rail geometry with non-autofocused Approve.
 - [ ] **Commit 4 (Final):** Archive `006-agent-core-hitl-and-genui.md`, sync findings into Plan `007` and `docs/NOW.md`.
+  - Proof: Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
 
 ## 7. Pitfalls & Platform Guardrails
 - Always set `chatRecovery = true` as a class field on `ExecutiveChatAgent`, never inside `onStart()`.

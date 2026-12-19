@@ -3,7 +3,7 @@
 ## 1. Objective & Explicit Non-Goals
 - **Goal:** Implement the complete **Knowledge Hub** (`kb_documents` + `kb_memories`), R2 raw binary upload/download, durable **`KnowledgeIngestWorkflow`** (`env.AI.toMarkdown()` -> 300-600 token chunker -> `@cf/google/embeddinggemma-2` native 768d -> `KB_DOCS_INDEX.upsert()` -> D1 `status = 'active'` + FTS5), honest live SSE progress via **`WorkflowInstance.subscribe()`**, Zero-Zombie Hybrid Retrieval (`Promise.all` over `kb-docs` + `kb-memories` + D1 FTS5 RRF + D1 `status = 'active'` hydration), 4-step Mem0-v3-informed **Memory Conflict Detection** (`NOOP | ADD | SUPERSEDE | CONFLICT`), and the **KB Inspector UI** (Documents & Memories tabs, drag-drop upload with live SSE progress card, conflict resolution card, soft-delete + `[Undo]`, Split Side-Pane source viewer).
 - **Non-Goals (Do Not Build):**
-  - No `AIChatAgent` tool loop or chat streaming UI (Plan `006` consumes `kbSearch`, `kbSaveMemory`, and `kbDeleteItem` services built here).
+  - No `AIChatAgent` tool loop or chat streaming UI (Plan `006` consumes `hybridSearchKnowledge`, `saveMemory`, `deleteDocument`, `deleteMemory`, and `createDocumentUpload` built here).
   - No Langfuse OTel instrumentation or eval datasets (Plan `007`).
   - No `.pptx` conversion via `toMarkdown()` (unsupported by Workers AI; reject cleanly in KB upload with explicit message — native `.pptx` ad-hoc chat analysis routes to Gemini in Plan `006`).
 
@@ -27,7 +27,7 @@
   1. D1 normalized SHA-256 hash match -> `NOOP` (~2ms, $0).
   2. Parallel `kb-memories` cosine `>= 0.60` + D1 FTS5 top-5 lexical candidates -> hydrate active candidates.
   3. Zero candidates (~70-85% of writes) -> fast-path `ADD` immediately ($0 LLM).
-  4. Selective LLM reconciliation (capable model, never nano!) -> `NOOP | ADD | SUPERSEDE | CONFLICT`. Ambiguous contradictions save as `status = 'pending_conflict'` (never silently overwrite!) and surface an inline HITL card.
+  - 4. Selective LLM reconciliation (capable model via shared `src/worker/llm/router.ts`, never nano!) -> `NOOP | ADD | SUPERSEDE | CONFLICT`. Ambiguous contradictions save as `status = 'pending_conflict'` (never silently overwrite!) and surface an inline HITL card.
 
 ## 3. Ruled Out (Do Not Re-Propose)
 - **Single Vectorize index with `metadata.kind`:** Mixes symmetric/asymmetric spaces and causes doc chunks to drown out memories.
@@ -41,6 +41,7 @@
 
 ## 4. Strict File Scope
 - **Create:**
+  - `src/worker/llm/router.ts` (shared `createAI` + AI Gateway router: `gemini-3.5-flash-lite` primary -> `@cf/google/gemma-4-26b-a4b-it` fallback, `vendorKey` & privacy-mode guard — reused directly by Plan `006`)
   - `src/worker/kb/embeddings.ts` (locked `embeddinggemma-2` client + prefix helpers + batching)
   - `src/worker/kb/chunker.ts` (fast paragraph/sliding-window 300-600 token chunker, zero backtracking regex / no `tiktoken`)
   - `src/worker/kb/retrieval.ts` (`hybridSearchKnowledge`, RRF merger, D1 `status = 'active'` hydration)
@@ -48,7 +49,7 @@
   - `src/worker/kb/service.ts` (`createDocumentUpload`, `deleteDocument`, `undoDocument`, `saveMemory`, `resolveConflict`, `deleteMemory`, `undoMemory`, `deleteByIdsBatched`)
   - `src/worker/workflows/kb-ingest-workflow.ts` (replace stub with full durable workflow)
   - `src/worker/routes/kb.ts`
-  - `src/worker/kb/chunker.test.ts`, `src/worker/kb/retrieval.test.ts`, `src/worker/kb/conflicts.test.ts` (unit tests)
+  - `src/worker/llm/router.test.ts`, `src/worker/kb/chunker.test.ts`, `src/worker/kb/retrieval.test.ts`, `src/worker/kb/conflicts.test.ts` (unit tests)
   - `tests/worker/kb-lifecycle.worker.test.ts` (D1 + R2 + FTS5 + mocked AI/Vectorize lifecycle tests)
   - `src/client/features/knowledge/KnowledgeHubView.tsx`, `DocumentsTab.tsx`, `MemoriesTab.tsx`, `UploadDropzone.tsx`, `IngestProgressCard.tsx`, `ConflictCard.tsx`, `KnowledgeSourcePane.tsx`
 - **Modify:**
@@ -71,7 +72,8 @@
 2. `step.do("chunk-content")`: Run `chunkMarkdown(text, { minTokens: 300, targetTokens: 450, maxTokens: 600, overlapTokens: 60 })` -> deterministic IDs `${docId}:${i}`.
 3. `step.do("embed-and-upsert-batch-${b}")` (batches of 25-40 chunks): Call `embedDocuments(env.AI, title, chunks)` -> `env.KB_DOCS_INDEX.upsert(vectors)` -> insert rows into `kb_document_chunks` + `kb_document_chunks_fts`.
 4. `step.do("finalize-document")`: Update `kb_documents.status = 'active'`, `chunk_count = totalChunks`. On terminal error, update `status = 'failed'`, `error_code`.
-- **Duplicate/Supersession Detection:** Compute SHA-256 `content_hash` on upload; exact duplicate warns/no-ops; same `doc_family_id` supersedes older version (`status = 'superseded'`, `deleteByIdsBatched()`).
+- **Duplicate/Supersession Detection:** Compute SHA-256 `content_hash` on upload; exact duplicate warns/no-ops; same `doc_family_id` marks older `kb_documents.status = 'superseded'`, marks older `kb_document_chunks.status = 'superseded'`, deletes old rows from `kb_document_chunks_fts` in the same `DB.batch(...)`, and calls `deleteByIdsBatched()`.
+- **Explicit FTS5 Sync Contract (NO SQLite triggers):** Every write to `kb_document_chunks` or `kb_memories` (insert, edit, supersede, delete, undo, conflict resolution) updates `kb_document_chunks_fts` / `kb_memories_fts` explicitly inside the same `DB.batch(...)` call so FTS5 never drifts or duplicates rows.
 
 ### 5.3 SSE Endpoint (`WorkflowInstance.subscribe()`)
 ```ts
@@ -87,19 +89,19 @@ GET /api/kb/ingest/:workflowId/events
 - `POST /api/kb/documents` (`multipart/form-data` -> R2 put -> D1 insert `'indexing'` -> `KB_INGEST_WORKFLOW.create(...)` -> returns `{ document, workflowId }`)
 - `GET /api/kb/documents/:id` (metadata + chunk previews + R2 download link)
 - `GET /api/kb/documents/:id/file` (streams raw file from `KB_BUCKET`)
-- `DELETE /api/kb/documents/:id` (D1 `status = 'deleted'` + `deleteByIdsBatched()` + `audit_actions` returning `auditId`)
-- `POST /api/kb/documents/:id/undo` (restores `status = 'active'` + re-triggers embedding/upsert from stored chunks or R2)
+- `DELETE /api/kb/documents/:id` (D1 `status = 'deleted'` + mark chunks `'deleted'` + delete from `kb_document_chunks_fts` in `DB.batch(...)` + `deleteByIdsBatched()` + `audit_actions` returning `auditId`)
 - `GET /api/kb/memories` (filter: `status`, `kind`, `q`)
-- `POST /api/kb/memories` (runs 4-step conflict pipeline -> returns `{ outcome: 'NOOP' | 'ADD' | 'SUPERSEDE' | 'CONFLICT', memory, conflictCandidates? }`)
-- `PATCH /api/kb/memories/:id` (edit text -> re-hash, re-embed, upsert)
-- `POST /api/kb/memories/:id/resolve-conflict` (body: `{ resolution: 'replace_old' | 'keep_both' | 'cancel' }`)
-- `DELETE /api/kb/memories/:id` & `POST /api/kb/memories/:id/undo`
+- `POST /api/kb/memories` (runs 4-step conflict pipeline using `src/worker/llm/router.ts` + explicit `kb_memories_fts` sync -> returns `{ outcome: 'NOOP' | 'ADD' | 'SUPERSEDE' | 'CONFLICT', memory, conflictCandidates? }`)
+- `PATCH /api/kb/memories/:id` (edit text -> re-hash, update `kb_memories_fts` in `DB.batch(...)`, re-embed, upsert)
+- `POST /api/kb/memories/:id/resolve-conflict` (body: `{ resolution: 'replace_old' | 'keep_both' | 'cancel' }` -> explicit `kb_memories_fts` + `deleteByIdsBatched()` sync)
+- `DELETE /api/kb/memories/:id` (D1 `status = 'deleted'` + delete from `kb_memories_fts` + `deleteByIdsBatched()` + `audit_actions` returning `auditId`)
+- `POST /api/kb/undo/:auditId` (unified undo matching Plan `004`: restores `kb_documents` or `kb_memories`, restores FTS5 rows in `DB.batch(...)`, and re-upserts vectors)
 - `POST /api/kb/search` (body: `{ query, topKDocs?: 8, topKMemories?: 5 }` -> returns fused RRF results with D1 provenance & `status = 'active'` guarantee)
 
 ## 6. Atomic Commit Sequence
 - [ ] **Commit 1 (WP1):** `feat(kb): add embeddinggemma-2 client, chunker, hybrid RRF search, and conflict pipeline`
-  - Files: `src/worker/kb/embeddings.ts`, `chunker.ts`, `retrieval.ts`, `conflicts.ts` + unit tests (`*.test.ts`)
-  - Proof: `npm run test:unit` verifies mandatory prefixes, no prefix on media, RRF ranking, zero-zombie D1 hydration even when Vectorize returns stale IDs, and all 4 conflict outcomes.
+  - Files: `src/worker/llm/router.ts`, `src/worker/kb/embeddings.ts`, `chunker.ts`, `retrieval.ts`, `conflicts.ts` + unit tests (`*.test.ts`)
+  - Proof: `npm run test:unit` verifies `vendorKey` & ZDR privacy guard, mandatory prefixes, no prefix on media, RRF ranking, zero-zombie D1 hydration even when Vectorize returns stale IDs, and all 4 conflict outcomes.
 - [ ] **Commit 2 (WP2):** `feat(kb): add R2 upload, KnowledgeIngestWorkflow, SSE events, and KB API routes`
   - Files: `src/worker/kb/service.ts`, `src/worker/workflows/kb-ingest-workflow.ts`, `src/worker/routes/kb.ts`, `src/worker/index.ts`, `tests/worker/kb-lifecycle.worker.test.ts`
   - Proof: `npm run test:worker` verifies `.pptx` rejection, R2 binary isolation, delete -> tombstone + `deleteByIds`, undo, and conflict resolution atomicity.
@@ -107,6 +109,7 @@ GET /api/kb/ingest/:workflowId/events
   - Files: `src/client/features/knowledge/*`, `src/client/App.tsx`, `src/client/components/shell/SplitSidePane.tsx`, `messages/en.json`, `messages/tr.json`
   - Proof: `npm run verify:fast && npm run build` passes; full TR/EN catalog parity.
 - [ ] **Commit 4 (Final):** Archive `005-knowledge-hub-and-workflows.md`, sync exports into Plan `006` & `007`, and update `docs/NOW.md`.
+  - Proof: Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
 
 ## 7. Pitfalls & Platform Guardrails
 - `WorkflowInstance.subscribe()` MUST dispose cleanly via `using` and `stream.onAbort` to avoid dangling RPC handles.
@@ -117,5 +120,5 @@ GET /api/kb/ingest/:workflowId/events
 ## 8. Orchestration & Verification Checkpoints
 - **WP1 (Pure KB Core + Unit Tests):** Independent module + tests.
 - **WP2 (Workflow + R2 + Routes + Worker Tests):** Depends on WP1 interfaces.
-- **WP3 (KB Inspector UI):** Can run in parallel with WP2 once API contract types in `src/shared/` are confirmed, OR immediately after WP2.
+- **WP3 (KB Inspector UI):** Can run in parallel with WP2 using the `Kb*Schema` contracts established in `src/shared/schemas.ts` (Plan `003`).
 - **Checkpoint Loop:** Blind Reviewer after each WP (`VERDICT: PASS` / `BLOCKED` -> Fix -> Re-Review until `PASS`) -> `npm run verify:fast && npm run build` -> Pre-flight sync into Plans `006`–`007` -> Archive `005`.

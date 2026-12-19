@@ -43,8 +43,8 @@
   - `tests/e2e/executive.spec.ts` (Light/Dark + `axe-core` AA contrast, TR/EN zero-reload switch preserving live WS, 0-plugin vs 3-plugin toggle, Workspace CRUD + live Workload/Overdue bars, KB upload SSE + soft-delete undo + conflict card, HITL Tier 1-3 cards & immutable receipts)
   - `.github/workflows/evals-and-deploy.yml` (conditional PR Langfuse experiment + weekly/manual Promptfoo red-team + `main` atomic migrate+deploy+smoke)
 - **Modify:**
-  - `src/worker/index.ts`, `src/worker/agents/executive-chat-agent.ts` (wire `langfuse.ts` + stream `onEnd`/`onError` flush)
-  - `package.json` (add `langfuse:local`, `test:e2e`, `eval:experiment`, `eval:redteam`, `deploy`)
+  - `src/worker/index.ts`, `src/worker/agent/executive-chat-agent.ts` (wire `langfuse.ts` + stream `onEnd`/`onError` flush)
+  - `package.json` & `package-lock.json` (install `@langfuse/otel@6.2.0`, `@langfuse/tracing@6.2.0`, `@langfuse/client@6.2.0`, `@langfuse/vercel-ai-sdk@6.2.0`, `@opentelemetry/api@^1.9.0`, `@opentelemetry/sdk-trace-base@^2.0.1`; devDeps: `@playwright/test`, `@axe-core/playwright`, `promptfoo@0.128.0`; scripts: `"langfuse:local": "npx -y langfuse-lite serve"`, `"test:e2e": "playwright test"`, `"eval:experiment": "node --experimental-strip-types evals/experiments/run.ts"`, `"eval:redteam": "promptfoo redteam run -c evals/redteam/promptfooconfig.yaml"`, `"deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"`)
   - `docs/NOW.md` (final v1 ship state & post-launch maintenance notes)
 - **Reference Only (Do Not Edit):**
   - `docs/ARCHITECTURE.md`, `docs/DESIGN.md`, `docs/INVARIANTS.md`
@@ -74,7 +74,7 @@
 
 ## 6. Atomic Commit Sequence
 - [ ] **Commit 1 (WP1):** `feat(observability): add Langfuse JS v6 OTel tracing for Workers and langfuse-lite script`
-  - Files: `src/worker/observability/langfuse.ts`, `src/worker/index.ts`, `src/worker/agents/executive-chat-agent.ts`, `tests/worker/langfuse-telemetry.worker.test.ts`, `package.json`
+  - Files: `src/worker/observability/langfuse.ts`, `src/worker/index.ts`, `src/worker/agent/executive-chat-agent.ts`, `tests/worker/langfuse-telemetry.worker.test.ts`, `package.json`, `package-lock.json`
   - Proof: `npm run test:worker` verifies immediate OTLP export, stream `onEnd` flush via `waitUntil`, zero `NodeSDK` imports, and safe no-op without keys.
 - [ ] **Commit 2 (WP2):** `test(evals): add pure-TS Langfuse experiments and Promptfoo red-team configs`
   - Files: `evals/datasets/golden-cases.json`, `evals/experiments/run.ts`, `evals/redteam/promptfooconfig.yaml`, `package.json`

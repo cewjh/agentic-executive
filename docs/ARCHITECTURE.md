@@ -161,5 +161,5 @@ Pipeline: **Observe → Extract → Preview/Verify → Commit**
    - `003-scaffold-and-foundation.md` — Scaffold, `src/shared/`, D1+FTS5 schema & seed, CI foundation
    - `004-workspace-hub-and-marketplace.md` — OKLCH shell, `LocaleProvider`, `ExecutivePlugin` registry, Marketplace & Workspace Hub
    - `005-knowledge-hub-and-workflows.md` — R2 uploads, `KnowledgeIngestWorkflow` + SSE, dual Vectorize RRF, 4-step conflict detection & KB Inspector
-   - `006-agent-core-hitl-and-genui.md` — `AIChatAgent` DO, `createAI`, 10 tools, deterministic 4-tier HITL, live traces & Executive Chat UI
+   - `006-agent-core-hitl-and-genui.md` — `AIChatAgent` DO, `createAI`, 11 tools, deterministic 4-tier HITL, live traces & Executive Chat UI
    - `007-observability-evals-and-live-ship.md` — Langfuse JS v6 / `langfuse-lite`, TS Experiments, Promptfoo red-team, Playwright/`axe-core` E2E & live deploy

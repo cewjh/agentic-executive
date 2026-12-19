@@ -7,7 +7,7 @@
 1. **Plan 003:** [`003-scaffold-and-foundation.md`](./plans/active/003-scaffold-and-foundation.md) — Scaffold, `src/shared/`, D1+FTS5 schema & seed, CI foundation.
 2. **Plan 004:** [`004-workspace-hub-and-marketplace.md`](./plans/active/004-workspace-hub-and-marketplace.md) — OKLCH shell, `LocaleProvider`, Marketplace & Workspace Hub.
 3. **Plan 005:** [`005-knowledge-hub-and-workflows.md`](./plans/active/005-knowledge-hub-and-workflows.md) — R2, Workflows + SSE, dual Vectorize RRF, conflict detection & KB UI.
-4. **Plan 006:** [`006-agent-core-hitl-and-genui.md`](./plans/active/006-agent-core-hitl-and-genui.md) — `AIChatAgent`, `createAI`, 10 tools, HITL & Executive Chat UI.
+4. **Plan 006:** [`006-agent-core-hitl-and-genui.md`](./plans/active/006-agent-core-hitl-and-genui.md) — `AIChatAgent`, 11 tools, HITL & Executive Chat UI.
 5. **Plan 007:** [`007-observability-evals-and-live-ship.md`](./plans/active/007-observability-evals-and-live-ship.md) — Langfuse v6, evals, red-team, E2E & live deploy.
 
 *(Before starting each plan `004`–`007`, run a brief pre-flight sync with exact versions/exports discovered in the prior archived plan.)*
