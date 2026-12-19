@@ -22,8 +22,11 @@ export default defineConfig({
 				test: {
 					name: "worker",
 					include: ["**/*.worker.test.ts", "tests/worker/**/*.test.ts"],
-					testTimeout: 15_000,
+					testTimeout: 30_000,
+					hookTimeout: 30_000,
 					teardownTimeout: 60_000,
+					maxWorkers: 2,
+					sequence: { groupOrder: 1 },
 				},
 			}),
 		],

@@ -12,6 +12,7 @@ import { getEnabledPluginTools } from "../../plugins/registry";
 import { ChatBodyOptionsSchema } from "../../shared/schemas";
 import type { ExecutiveAgentState } from "../../shared/types";
 import { createRoutedChatModel } from "../llm/router";
+import { createWorkerTelemetry } from "../observability/langfuse";
 import { hydrateLatestTurnR2Attachments, stripHistoricalBase64Payloads } from "./history-hygiene";
 import { evaluateToolHitlPolicy } from "./hitl-policy";
 import { buildSystemPrompt } from "./prompts";
@@ -71,10 +72,13 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 		});
 
 		const { model } = createRoutedChatModel(this.env, { privacyMode });
+		const telemetry = createWorkerTelemetry(this.env);
 		const sanitized = stripHistoricalBase64Payloads(this.messages);
 		const hydrated = await hydrateLatestTurnR2Attachments(sanitized, this.env.KB_BUCKET, this.name);
 		const modelMessages = await convertToModelMessages(hydrated);
 		const db = this.env.DB;
+		const ctx = this.ctx;
+		const sessionId = this.name;
 
 		const stream = createUIMessageStream({
 			execute: async ({ writer }) => {
@@ -84,31 +88,64 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 					transient: true,
 				});
 
-				const result = streamText({
-					model,
-					system,
-					messages: modelMessages,
-					tools,
-					toolChoice: "auto",
-					maxOutputTokens: 2048,
-					stopWhen: stepCountIs(6),
-					abortSignal: options?.abortSignal,
-					toolApproval: async ({ toolCall }) => {
-						const evaluation = await evaluateToolHitlPolicy(toolCall.toolName, toolCall.input, {
-							db,
-						});
-						if (evaluation.decision === "user-approval") {
-							return {
-								type: "user-approval",
-								reason: JSON.stringify(evaluation.reason ?? {}),
-							};
-						}
-						return evaluation.decision;
+				const result = telemetry.withAttributes(
+					{
+						sessionId,
+						tags: [
+							`locale:${locale}`,
+							`privacy:${privacyMode}`,
+							...readyPluginIds.map((id) => `plugin:${id}`),
+						],
+						metadata: {
+							locale,
+							replyLanguageMode,
+							privacyMode,
+						},
 					},
-					onFinish,
-				});
+					() =>
+						streamText({
+							model,
+							system,
+							messages: modelMessages,
+							tools,
+							toolChoice: "auto",
+							maxOutputTokens: 2048,
+							stopWhen: stepCountIs(6),
+							abortSignal: options?.abortSignal,
+							telemetry: telemetry.enabled
+								? {
+										isEnabled: true,
+										functionId: "executive-chat-turn",
+										integrations: telemetry.integration ? [telemetry.integration] : undefined,
+									}
+								: { isEnabled: false },
+							toolApproval: async ({ toolCall }) => {
+								const evaluation = await evaluateToolHitlPolicy(toolCall.toolName, toolCall.input, {
+									db,
+								});
+								if (evaluation.decision === "user-approval") {
+									return {
+										type: "user-approval",
+										reason: JSON.stringify(evaluation.reason ?? {}),
+									};
+								}
+								return evaluation.decision;
+							},
+							onError: () => {
+								void telemetry.flush(ctx);
+							},
+							onFinish: async (event) => {
+								await onFinish(event);
+								await telemetry.flush(ctx);
+							},
+						}),
+				);
 
 				writer.merge(result.toUIMessageStream({ sendReasoning: true }));
+			},
+			onError: (err) => {
+				void telemetry.flush(ctx);
+				return err instanceof Error ? err.message : "stream_error";
 			},
 		});
 
