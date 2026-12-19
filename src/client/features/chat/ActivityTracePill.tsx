@@ -95,10 +95,12 @@ export function ActivityTracePill({ items, isLive }: ActivityTracePillProps) {
 		? traceLabelForTool(activeItem.toolName)
 		: hasWaiting
 			? m.chat_trace_state_waiting()
-			: m.chat_steps_done({ count: displayCount });
+			: hasError
+				? m.chat_trace_state_error()
+				: m.chat_steps_done({ count: displayCount });
 
 	return (
-		<div className="flex flex-col gap-1.5">
+		<div className="flex flex-col gap-1.5" aria-live="polite">
 			<button
 				type="button"
 				aria-expanded={expanded}
@@ -185,6 +187,13 @@ export function ActivityTracePill({ items, isLive }: ActivityTracePillProps) {
 											weight="regular"
 											aria-hidden="true"
 											style={{ color: "var(--ink-muted)", flexShrink: 0 }}
+										/>
+									) : item.state === "waiting-approval" ? (
+										<WarningCircle
+											size={13}
+											weight="regular"
+											aria-hidden="true"
+											style={{ color: "var(--status-warn)", flexShrink: 0 }}
 										/>
 									) : (
 										<CircleNotch

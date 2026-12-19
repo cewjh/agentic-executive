@@ -142,4 +142,52 @@ describe("Multimodal history hygiene", () => {
 		// Original messages array was not mutated
 		expect(messages[2]?.parts).toHaveLength(1);
 	});
+
+	it("emits explicit notice for Office attachments and enforces per-turn binary byte cap", async () => {
+		const bigPdf = new Uint8Array(5 * 1024 * 1024);
+		const get = vi.fn(async (key: string) => {
+			if (key === "chat-attachments/s1/att-deck") {
+				return {
+					text: async () => "",
+					arrayBuffer: async () => new Uint8Array([1, 2]).buffer,
+				};
+			}
+			if (key === "chat-attachments/s1/att-big") {
+				return {
+					text: async () => "",
+					arrayBuffer: async () => bigPdf.buffer,
+				};
+			}
+			return null;
+		});
+
+		const messages: UIMessage[] = [
+			{
+				id: "m1",
+				role: "user",
+				parts: [
+					{
+						type: "text",
+						text: "[Attachment: deck.pptx | application/vnd.openxmlformats-officedocument.presentationml.presentation | 2 bytes | r2Key: chat-attachments/s1/att-deck]\n\n[Attachment: huge.pdf | application/pdf | 5242880 bytes | r2Key: chat-attachments/s1/att-big]",
+					},
+				],
+			},
+		];
+
+		const hydrated = await hydrateLatestTurnR2Attachments(messages, { get }, "s1");
+		const added = hydrated[0]?.parts.slice(1) ?? [];
+		expect(added).toHaveLength(2);
+		expect(added[0]).toEqual(
+			expect.objectContaining({
+				type: "text",
+				text: expect.stringContaining('Office attachment "deck.pptx"'),
+			}),
+		);
+		expect(added[1]).toEqual(
+			expect.objectContaining({
+				type: "text",
+				text: expect.stringContaining("omitted from inline context due to per-turn binary budget"),
+			}),
+		);
+	});
 });

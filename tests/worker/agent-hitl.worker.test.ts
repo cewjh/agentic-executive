@@ -120,15 +120,142 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		});
 
 		const parts: Array<{ type: string; approvalId?: string }> = [];
+		let approvalId = "";
 		for await (const part of result.fullStream) {
+			if (part.type === "tool-approval-request") {
+				approvalId = part.approvalId;
+			}
 			parts.push({ type: part.type });
 		}
 
 		expect(parts.some((p) => p.type === "tool-approval-request")).toBe(true);
+		expect(approvalId).toBeTruthy();
 		expect(executeSpy).not.toHaveBeenCalled();
+
+		// Resume with approved: true -> single execution
+		const approveModel = new MockLanguageModelV4({
+			doStream: async () => ({
+				stream: simulateReadableStream({
+					chunks: [
+						{ type: "stream-start", warnings: [] },
+						{ type: "text-start", id: "t1" },
+						{ type: "text-delta", id: "t1", delta: "Member removed." },
+						{ type: "text-end", id: "t1" },
+						{
+							type: "finish",
+							finishReason: { unified: "stop", raw: "stop" },
+							usage: {
+								inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+								outputTokens: { total: 5, text: 5, reasoning: 0 },
+							},
+						},
+					],
+				}),
+			}),
+		});
+
+		const approvedResult = streamText({
+			model: approveModel,
+			messages: [
+				{ role: "user", content: "Remove Deniz" },
+				{
+					role: "assistant",
+					content: [
+						{
+							type: "tool-call",
+							toolCallId: "tc-1",
+							toolName: "workspace_manage_member",
+							input: { action: "remove", userId: "u-deniz", mode: "hard_delete" },
+						},
+						{
+							type: "tool-approval-request",
+							approvalId,
+							toolCallId: "tc-1",
+						},
+					],
+				},
+				{
+					role: "tool",
+					content: [
+						{
+							type: "tool-approval-response",
+							approvalId,
+							approved: true,
+						},
+					],
+				},
+			],
+			tools: {
+				workspace_manage_member: tool({
+					description: "Manage member",
+					inputSchema: z.object({
+						action: z.enum(["create", "update", "remove"]),
+						userId: z.string(),
+						mode: z.string(),
+					}),
+					execute: executeSpy,
+				}),
+			},
+			stopWhen: stepCountIs(3),
+		});
+		for await (const _ of approvedResult.fullStream) {
+			// drain stream
+		}
+		expect(executeSpy).toHaveBeenCalledTimes(1);
+
+		// Resume with approved: false -> zero additional executions
+		const denySpy = vi.fn(async () => ({ deleted: true }));
+		const deniedResult = streamText({
+			model: approveModel,
+			messages: [
+				{ role: "user", content: "Remove Deniz" },
+				{
+					role: "assistant",
+					content: [
+						{
+							type: "tool-call",
+							toolCallId: "tc-2",
+							toolName: "workspace_manage_member",
+							input: { action: "remove", userId: "u-deniz", mode: "hard_delete" },
+						},
+						{
+							type: "tool-approval-request",
+							approvalId: "ap-deny",
+							toolCallId: "tc-2",
+						},
+					],
+				},
+				{
+					role: "tool",
+					content: [
+						{
+							type: "tool-approval-response",
+							approvalId: "ap-deny",
+							approved: false,
+						},
+					],
+				},
+			],
+			tools: {
+				workspace_manage_member: tool({
+					description: "Manage member",
+					inputSchema: z.object({
+						action: z.enum(["create", "update", "remove"]),
+						userId: z.string(),
+						mode: z.string(),
+					}),
+					execute: denySpy,
+				}),
+			},
+			stopWhen: stepCountIs(3),
+		});
+		for await (const _ of deniedResult.fullStream) {
+			// drain stream
+		}
+		expect(denySpy).not.toHaveBeenCalled();
 	});
 
-	it("supports chat attachment R2 upload -> stream -> delete and rejects invalid extensions", async () => {
+	it("supports chat attachment R2 upload -> stream -> delete and rejects invalid extensions and spoofed MIMEs", async () => {
 		const badForm = new FormData();
 		badForm.append("sessionId", "thread-1");
 		badForm.append("file", new File(["x"], "script.exe", { type: "application/octet-stream" }));
@@ -137,6 +264,18 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 			body: badForm,
 		});
 		expect(badRes.status).toBe(400);
+
+		const spoofForm = new FormData();
+		spoofForm.append("sessionId", "thread-1");
+		spoofForm.append(
+			"file",
+			new File(["<script>alert(1)</script>"], "evil.png", { type: "text/html" }),
+		);
+		const spoofRes = await exports.default.fetch("http://localhost/api/chat/attachments", {
+			method: "POST",
+			body: spoofForm,
+		});
+		expect(spoofRes.status).toBe(400);
 
 		const goodForm = new FormData();
 		goodForm.append("sessionId", "thread-1");
@@ -153,6 +292,7 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		);
 		expect(getRes.status).toBe(200);
 		expect(getRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
+		expect(getRes.headers.get("Content-Disposition")).toContain("attachment;");
 		expect(await getRes.text()).toBe("hello board");
 
 		const delRes = await exports.default.fetch(

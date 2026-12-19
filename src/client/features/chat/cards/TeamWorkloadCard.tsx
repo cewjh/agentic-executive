@@ -1,6 +1,6 @@
 import { ArrowUpRight } from "@phosphor-icons/react";
 import { formatPercent } from "../../../../shared/i18n/format";
-import type { MemberWorkload, User } from "../../../../shared/types";
+import type { MemberWorkload, User, WorkloadBand } from "../../../../shared/types";
 import { Badge, Button } from "../../../components/ui";
 import * as m from "../../../paraglide/messages.js";
 import { useLocale } from "../../../providers/LocaleProvider";
@@ -8,6 +8,26 @@ import { useLocale } from "../../../providers/LocaleProvider";
 export interface TeamWorkloadCardProps {
 	members: readonly (MemberWorkload & { user: User })[];
 	onInspectMember: (userId: string) => void;
+}
+
+function bandBarColor(band: WorkloadBand): string {
+	switch (band) {
+		case "critical":
+			return "var(--status-danger)";
+		case "overloaded":
+			return "var(--status-warn)";
+		case "near_capacity":
+			return "var(--status-neutral-bar)";
+		case "available":
+			return "var(--status-safe)";
+	}
+}
+
+function bandBadgeTone(band: WorkloadBand) {
+	if (band === "critical") return "danger" as const;
+	if (band === "overloaded") return "warn" as const;
+	if (band === "available") return "safe" as const;
+	return "neutral" as const;
 }
 
 export function TeamWorkloadCard({ members, onInspectMember }: TeamWorkloadCardProps) {
@@ -29,14 +49,8 @@ export function TeamWorkloadCard({ members, onInspectMember }: TeamWorkloadCardP
 			</div>
 			<div className="flex flex-col gap-2">
 				{members.map((member) => {
-					const barColor =
-						member.workloadPct >= 100
-							? "var(--status-danger)"
-							: member.workloadPct >= 80
-								? "var(--status-warn)"
-								: "var(--status-safe)";
-					const tone =
-						member.workloadPct >= 100 ? "danger" : member.workloadPct >= 80 ? "warn" : "safe";
+					const barColor = bandBarColor(member.band);
+					const tone = bandBadgeTone(member.band);
 					return (
 						<div key={member.userId} className="flex flex-col gap-1">
 							<div className="flex items-center justify-between gap-2">

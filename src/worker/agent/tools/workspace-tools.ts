@@ -1,6 +1,8 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
+import type { Locale } from "../../../shared/constants";
 import { TaskPrioritySchema, TaskStatusSchema } from "../../../shared/schemas";
+import type { ReplyLanguageMode } from "../../../shared/types";
 import {
 	createTask,
 	createUser,
@@ -12,8 +14,14 @@ import {
 	updateTask,
 	updateUser,
 } from "../../workspace/service";
+import { buildPostRagLanguageAnchor } from "../prompts";
 
-export function createWorkspaceTools(db: D1Database): ToolSet {
+export function createWorkspaceTools(
+	db: D1Database,
+	locale: Locale = "en",
+	replyLanguageMode: ReplyLanguageMode = "auto",
+): ToolSet {
+	const anchor = () => buildPostRagLanguageAnchor(locale, replyLanguageMode);
 	return {
 		workspace_search: tool({
 			description:
@@ -27,7 +35,7 @@ export function createWorkspaceTools(db: D1Database): ToolSet {
 			}),
 			execute: async (input) => {
 				const [tasks, users] = await Promise.all([listTasks(db, input), listUsers(db)]);
-				return { tasks: tasks.slice(0, 25), users };
+				return { tasks: tasks.slice(0, 25), users, languageAnchor: anchor() };
 			},
 		}),
 
@@ -43,9 +51,10 @@ export function createWorkspaceTools(db: D1Database): ToolSet {
 					return {
 						members: data.members.filter((m) => m.userId === userId),
 						summary: data.summary,
+						languageAnchor: anchor(),
 					};
 				}
-				return data;
+				return { ...data, languageAnchor: anchor() };
 			},
 		}),
 

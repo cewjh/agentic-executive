@@ -11,6 +11,8 @@ const BINARY_MULTIMODAL_MIMES = new Set([
 	"application/pdf",
 ]);
 const MAX_TEXT_ATTACHMENT_CHARS = 24_000;
+const MAX_TURN_BINARY_BYTES = 4 * 1024 * 1024;
+const SAFE_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 function isInlineBase64DataUrl(url: string | undefined): boolean {
 	return typeof url === "string" && /^data:[^;,]+;base64,/i.test(url);
@@ -90,9 +92,10 @@ export async function hydrateLatestTurnR2Attachments(
 
 	const allowedPrefix = `chat-attachments/${sessionId}/`;
 	const targetMsg = messages[lastUserIdx];
-	if (!targetMsg) return [...messages];
+	if (!targetMsg || !SAFE_SEGMENT_RE.test(sessionId)) return [...messages];
 
 	const extraParts: UIMessage["parts"] = [];
+	let binaryBytesUsed = 0;
 
 	for (const part of targetMsg.parts) {
 		if (part.type !== "text" || !part.text) continue;
@@ -103,6 +106,8 @@ export async function hydrateLatestTurnR2Attachments(
 			const r2Key = (match[4] ?? "").trim();
 
 			if (!r2Key.startsWith(allowedPrefix)) continue;
+			const fileId = r2Key.slice(allowedPrefix.length);
+			if (!SAFE_SEGMENT_RE.test(fileId)) continue;
 
 			const obj = await bucket.get(r2Key);
 			if (!obj) continue;
@@ -118,13 +123,26 @@ export async function hydrateLatestTurnR2Attachments(
 					text: `[Attached file content: ${filename}]\n${snippet}`,
 				});
 			} else if (BINARY_MULTIMODAL_MIMES.has(mimeType)) {
-				const bytes = new Uint8Array(await obj.arrayBuffer());
-				const base64 = uint8ToBase64(bytes);
+				const buf = await obj.arrayBuffer();
+				if (binaryBytesUsed + buf.byteLength > MAX_TURN_BINARY_BYTES) {
+					extraParts.push({
+						type: "text",
+						text: `[Attachment "${filename}" omitted from inline context due to per-turn binary budget (4 MiB). It remains stored at ${r2Key} for Knowledge Hub ingestion.]`,
+					});
+					continue;
+				}
+				binaryBytesUsed += buf.byteLength;
+				const base64 = uint8ToBase64(new Uint8Array(buf));
 				extraParts.push({
 					type: "file",
 					mediaType: mimeType,
 					filename,
 					url: `data:${mimeType};base64,${base64}`,
+				});
+			} else {
+				extraParts.push({
+					type: "text",
+					text: `[Office attachment "${filename}" (${mimeType || "binary"}) is stored at ${r2Key}. Inline binary preview is not available in this turn; suggest ingesting DOCX/XLSX into Knowledge Hub if supported.]`,
 				});
 			}
 		}

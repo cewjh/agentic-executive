@@ -78,7 +78,7 @@ export function PlanPreviewCard({
 
 			{isBulk && taskIds.length > 0 && (
 				<ul
-					className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-[8px] border p-2.5 text-[12.5px]"
+					className="flex flex-col gap-1 rounded-[8px] border p-2.5 text-[12.5px]"
 					style={{
 						backgroundColor: "var(--bg-canvas)",
 						borderColor: "var(--border-hairline)",
@@ -115,9 +115,11 @@ export function PlanPreviewCard({
 					className="flex items-center gap-2 text-[12.5px] font-medium"
 					style={{
 						color:
-							approvalState === "denied" || approvalState === "error"
-								? "var(--ink-muted)"
-								: "var(--status-safe)",
+							approvalState === "error"
+								? "var(--status-danger)"
+								: approvalState === "denied"
+									? "var(--ink-muted)"
+									: "var(--status-safe)",
 					}}
 				>
 					{approvalState === "denied" || approvalState === "error" ? (
@@ -126,9 +128,11 @@ export function PlanPreviewCard({
 						<CheckCircle size={15} weight="regular" aria-hidden="true" />
 					)}
 					<span>
-						{approvalState === "denied"
-							? m.chat_card_receipt_declined()
-							: m.chat_card_receipt_approved()}
+						{approvalState === "error"
+							? m.chat_card_receipt_failed()
+							: approvalState === "denied"
+								? m.chat_card_receipt_declined()
+								: m.chat_card_receipt_approved()}
 					</span>
 				</div>
 			) : (

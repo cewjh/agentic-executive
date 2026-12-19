@@ -5,6 +5,7 @@ import * as m from "../../paraglide/messages.js";
 export interface ChatThreadMeta {
 	id: string;
 	title: string;
+	hasCustomTitle?: boolean;
 	updatedAt: number;
 }
 
@@ -39,6 +40,7 @@ export function ThreadList({
 					>
 						<button
 							type="button"
+							aria-current={active ? "true" : undefined}
 							onClick={() => onSelect(thread.id)}
 							className="min-w-0 cursor-pointer truncate rounded-[6px] px-1.5 py-0.5 text-left font-medium"
 						>

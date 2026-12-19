@@ -20,5 +20,5 @@ export const webResearchPlugin: ExecutivePlugin = {
 		return { status: "ready" };
 	},
 	toolScopes: [{ name: "web_search", riskTier: 0 }],
-	createTools: (ctx) => createWebTools(ctx.env),
+	createTools: (ctx) => createWebTools(ctx.env, ctx.locale, ctx.replyLanguageMode ?? "auto"),
 };

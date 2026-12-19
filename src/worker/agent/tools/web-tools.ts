@@ -1,9 +1,15 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
-import { DEFAULT_AI_GATEWAY_ID } from "../../../shared/constants";
+import { DEFAULT_AI_GATEWAY_ID, type Locale } from "../../../shared/constants";
+import type { ReplyLanguageMode } from "../../../shared/types";
 import type { AppEnv } from "../../env";
+import { buildPostRagLanguageAnchor } from "../prompts";
 
-export function createWebTools(env: AppEnv): ToolSet {
+export function createWebTools(
+	env: AppEnv,
+	locale: Locale = "en",
+	replyLanguageMode: ReplyLanguageMode = "auto",
+): ToolSet {
 	return {
 		web_search: tool({
 			description:
@@ -44,6 +50,7 @@ export function createWebTools(env: AppEnv): ToolSet {
 							title: item.title ?? item.url ?? "",
 							snippet: item.description ?? "",
 						})),
+						languageAnchor: buildPostRagLanguageAnchor(locale, replyLanguageMode),
 					};
 				} catch {
 					return {

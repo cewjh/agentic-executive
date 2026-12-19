@@ -54,7 +54,7 @@ export function AttachmentTray({ attachments, onRemove }: AttachmentTrayProps) {
 						type="button"
 						aria-label={m.chat_att_remove({ name: att.filename })}
 						onClick={() => onRemove(att.tempId)}
-						className="inline-flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-[var(--bg-surface-active)]"
+						className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-[var(--bg-surface-active)]"
 						style={{ color: "var(--ink-muted)" }}
 					>
 						<X size={11} weight="regular" aria-hidden="true" />

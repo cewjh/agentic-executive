@@ -14,6 +14,8 @@ import {
 } from "../../kb/service";
 import { buildPostRagLanguageAnchor } from "../prompts";
 
+const SAFE_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
 export function createKbTools(
 	env: AppEnv,
 	locale: Locale,
@@ -89,17 +91,27 @@ export function createKbTools(
 				title: z.string().min(1).max(200).optional(),
 			}),
 			execute: async ({ r2Key, filename, mimeType, title }) => {
-				if (sessionId && !r2Key.startsWith(`chat-attachments/${sessionId}/`)) {
+				if (!sessionId || !SAFE_SEGMENT_RE.test(sessionId)) {
+					throw new Error("ATTACHMENT_FORBIDDEN");
+				}
+				const expectedPrefix = `chat-attachments/${sessionId}/`;
+				if (!r2Key.startsWith(expectedPrefix)) {
+					throw new Error("ATTACHMENT_FORBIDDEN");
+				}
+				const fileId = r2Key.slice(expectedPrefix.length);
+				if (!SAFE_SEGMENT_RE.test(fileId)) {
 					throw new Error("ATTACHMENT_FORBIDDEN");
 				}
 				const obj = await env.KB_BUCKET.get(r2Key);
 				if (!obj) {
 					throw new Error("ATTACHMENT_NOT_FOUND");
 				}
+				const verifiedFilename = obj.customMetadata?.filename || filename;
+				const verifiedMime = obj.httpMetadata?.contentType || mimeType;
 				const bytes = await obj.arrayBuffer();
 				const upload = await createDocumentUpload(deps, {
-					filename,
-					mimeType,
+					filename: verifiedFilename,
+					mimeType: verifiedMime,
 					bytes,
 					title,
 					locale,

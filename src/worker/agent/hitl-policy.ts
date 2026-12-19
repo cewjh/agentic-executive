@@ -91,7 +91,7 @@ export async function evaluateToolHitlPolicy(
 					code: "hitl_remove_member_impact",
 					params: {
 						userId,
-						mode: typeof input.mode === "string" ? input.mode : "hard_delete",
+						mode: typeof input.mode === "string" ? input.mode : "archive_only",
 						activeTaskCount,
 						overdueP0Count,
 					},
@@ -101,20 +101,35 @@ export async function evaluateToolHitlPolicy(
 		}
 
 		case "kb_delete_item": {
-			if (input.itemType !== "document") {
+			if (input.itemType === "memory") {
 				return { tier: 1, decision: "approved" };
+			}
+			if (input.itemType !== "document") {
+				return {
+					tier: 2,
+					decision: "user-approval",
+					reason: {
+						tier: 2,
+						code: "hitl_unknown_tool",
+						params: { toolName },
+					},
+				};
 			}
 			const docId = typeof input.id === "string" ? input.id : "";
 			let title = docId;
 			let chunkCount = 0;
 			if (deps && docId) {
-				const row = await deps.db
-					.prepare("SELECT title, chunk_count FROM kb_documents WHERE id = ?")
-					.bind(docId)
-					.first<{ title: string; chunk_count: number }>();
-				if (row) {
-					title = row.title;
-					chunkCount = row.chunk_count;
+				try {
+					const row = await deps.db
+						.prepare("SELECT title, chunk_count FROM kb_documents WHERE id = ?")
+						.bind(docId)
+						.first<{ title: string; chunk_count: number }>();
+					if (row) {
+						title = row.title;
+						chunkCount = row.chunk_count;
+					}
+				} catch {
+					// keep fallback title & 0 chunkCount on transient D1 lookup error
 				}
 			}
 			return {

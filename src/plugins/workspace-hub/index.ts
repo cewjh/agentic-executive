@@ -16,5 +16,6 @@ export const workspaceHubPlugin: ExecutivePlugin = {
 		{ name: "workspace_bulk_reassign", riskTier: 2 },
 		{ name: "workspace_manage_member", riskTier: 3 },
 	],
-	createTools: (ctx) => createWorkspaceTools(ctx.env.DB),
+	createTools: (ctx) =>
+		createWorkspaceTools(ctx.env.DB, ctx.locale, ctx.replyLanguageMode ?? "auto"),
 };

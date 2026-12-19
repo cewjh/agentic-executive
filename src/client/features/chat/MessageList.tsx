@@ -40,6 +40,7 @@ export interface MessageListProps {
 	tasks: readonly TaskWithDerived[];
 	users: readonly User[];
 	memories: readonly KbMemory[];
+	documents: readonly KbDocument[];
 	onApproveTool: (approvalId: string, approved: boolean) => void;
 	onUndoAudit: (auditId: string, scope: "workspace" | "kb") => Promise<boolean>;
 	onResolveConflict: (
@@ -111,6 +112,7 @@ export function MessageList({
 	tasks,
 	users,
 	memories,
+	documents,
 	onApproveTool,
 	onUndoAudit,
 	onResolveConflict,
@@ -263,6 +265,7 @@ export function MessageList({
 										toolName={toolName}
 										payload={payload}
 										rawInput={rawInput}
+										users={users}
 										approvalState={approvalState}
 										onRespond={(approved) => onApproveTool(approval.id, approved)}
 									/>,
@@ -415,12 +418,14 @@ export function MessageList({
 							const wfId =
 								typeof rawOutput.workflowId === "string" ? rawOutput.workflowId : undefined;
 							const duplicate = rawOutput.duplicate === true;
+							const liveDoc = doc ? documents.find((d) => d.id === doc.id) : undefined;
 							bodyBlocks.push(
 								<KnowledgeIngestCard
 									key={`${msg.id}-kbi-${toolCallId}`}
 									workflowId={wfId}
 									filename={doc?.filename ?? String(rawInput.filename ?? "")}
 									duplicate={duplicate}
+									docStatus={liveDoc?.status}
 									onComplete={onIngestComplete}
 									onOpenKnowledge={onOpenKnowledge}
 								/>,
@@ -456,6 +461,7 @@ export function MessageList({
 
 			{isStreaming && liveStatusCode && (
 				<div
+					aria-live="polite"
 					className="inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px]"
 					style={{
 						backgroundColor: "var(--bg-surface)",

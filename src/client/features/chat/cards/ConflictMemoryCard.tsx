@@ -16,9 +16,10 @@ export interface ConflictMemoryCardProps {
  * receipt once resolved.
  */
 export function ConflictMemoryCard({ memory, existingMemory, onResolve }: ConflictMemoryCardProps) {
-	const [resolvedLabel, setResolvedLabel] = useState<string | null>(null);
+	const [resolvedLocally, setResolvedLocally] = useState(false);
+	const serverResolved = memory.status !== "pending_conflict";
 
-	if (resolvedLabel) {
+	if (resolvedLocally || serverResolved) {
 		return (
 			<div
 				className="flex flex-wrap items-center gap-2 rounded-[8px] border px-3 py-2 text-[13px]"
@@ -33,7 +34,7 @@ export function ConflictMemoryCard({ memory, existingMemory, onResolve }: Confli
 					aria-hidden="true"
 					style={{ color: "var(--status-safe)", flexShrink: 0 }}
 				/>
-				<span style={{ color: "var(--ink-primary)" }}>{resolvedLabel}</span>
+				<span style={{ color: "var(--ink-primary)" }}>{m.kb_conflict_resolved_toast()}</span>
 				<Badge tone="safe">{m.chat_card_receipt_approved()}</Badge>
 			</div>
 		);
@@ -46,7 +47,7 @@ export function ConflictMemoryCard({ memory, existingMemory, onResolve }: Confli
 			onResolve={async (id, resolution) => {
 				const ok = await onResolve(id, resolution);
 				if (ok) {
-					setResolvedLabel(m.kb_conflict_resolved_toast());
+					setResolvedLocally(true);
 				}
 			}}
 		/>

@@ -1,6 +1,6 @@
 import { CheckCircle, ShieldWarning, XCircle } from "@phosphor-icons/react";
 import { useState } from "react";
-import type { DeleteUserPreview, HitlApprovalPayload } from "../../../../shared/types";
+import type { DeleteUserPreview, HitlApprovalPayload, User } from "../../../../shared/types";
 import { Badge, Button } from "../../../components/ui";
 import * as m from "../../../paraglide/messages.js";
 
@@ -8,6 +8,7 @@ export interface DestructiveImpactCardProps {
 	toolName: string;
 	payload: HitlApprovalPayload | null;
 	rawInput: Record<string, unknown>;
+	users?: readonly User[];
 	approvalState: "waiting" | "approved" | "denied" | "done" | "error";
 	onRespond: (approved: boolean) => void;
 }
@@ -32,6 +33,7 @@ export function DestructiveImpactCard({
 	toolName,
 	payload,
 	rawInput,
+	users = [],
 	approvalState,
 	onRespond,
 }: DestructiveImpactCardProps) {
@@ -49,6 +51,15 @@ export function DestructiveImpactCard({
 
 	const preview = (payload?.preview ?? null) as Partial<DeleteUserPreview> | null;
 	const mode = typeof rawInput.mode === "string" ? rawInput.mode : "archive_only";
+	const targetMemberName =
+		preview?.user?.name ??
+		(typeof rawInput.userId === "string"
+			? (users.find((u) => u.id === rawInput.userId)?.name ?? rawInput.userId)
+			: "");
+	const reassignTargetName =
+		mode === "reassign_and_archive" && typeof rawInput.reassignToUserId === "string"
+			? (users.find((u) => u.id === rawInput.reassignToUserId)?.name ?? rawInput.reassignToUserId)
+			: null;
 	const docTitle = String(payload?.params?.title ?? rawInput.id ?? "");
 	const docChunks = Number(payload?.params?.chunkCount ?? 0);
 
@@ -88,6 +99,22 @@ export function DestructiveImpactCard({
 			</div>
 
 			<div className="flex flex-col gap-3 p-4">
+				{isRemoveMember && targetMemberName && (
+					<div
+						className="flex flex-col gap-0.5 text-[13px]"
+						style={{ color: "var(--ink-primary)" }}
+					>
+						<span className="font-medium">
+							{m.chat_hitl_target_member({ name: targetMemberName })}
+						</span>
+						{reassignTargetName && (
+							<span className="text-[12.5px]" style={{ color: "var(--ink-secondary)" }}>
+								{m.chat_hitl_reassign_to({ name: reassignTargetName })}
+							</span>
+						)}
+					</div>
+				)}
+
 				<p className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
 					{isRemoveMember
 						? m.chat_hitl_remove_summary({ mode: modeLabel(mode) })
@@ -98,22 +125,36 @@ export function DestructiveImpactCard({
 
 				{isRemoveMember && preview && (
 					<div
-						className="flex flex-wrap gap-2 rounded-[8px] border p-2.5 text-[12.5px]"
+						className="flex flex-col gap-2 rounded-[8px] border p-2.5 text-[12.5px]"
 						style={{
 							backgroundColor: "var(--bg-canvas)",
 							borderColor: "var(--border-hairline)",
 						}}
 					>
-						<Badge tone="neutral" mono>
-							{m.delete_member_blast_tasks({ count: preview.activeTaskCount ?? 0 })}
-						</Badge>
-						<Badge tone="neutral" mono>
-							{m.delete_member_blast_hours({ hours: preview.totalEstimatedHours ?? 0 })}
-						</Badge>
-						{(preview.overdueP0Tasks?.length ?? 0) > 0 && (
-							<Badge tone="danger" mono>
-								{m.delete_member_blast_p0({ count: preview.overdueP0Tasks?.length ?? 0 })}
+						<div className="flex flex-wrap gap-2">
+							<Badge tone="neutral" mono>
+								{m.delete_member_blast_tasks({ count: preview.activeTaskCount ?? 0 })}
 							</Badge>
+							<Badge tone="neutral" mono>
+								{m.delete_member_blast_hours({ hours: preview.totalEstimatedHours ?? 0 })}
+							</Badge>
+							{(preview.overdueP0Tasks?.length ?? 0) > 0 && (
+								<Badge tone="danger" mono>
+									{m.delete_member_blast_p0({ count: preview.overdueP0Tasks?.length ?? 0 })}
+								</Badge>
+							)}
+						</div>
+						{preview.overdueP0Tasks && preview.overdueP0Tasks.length > 0 && (
+							<ul
+								className="flex flex-col gap-1 text-[12px]"
+								style={{ color: "var(--status-danger)" }}
+							>
+								{preview.overdueP0Tasks.map((t) => (
+									<li key={t.id} className="truncate">
+										<span className="font-mono">{t.key}</span> · {t.title}
+									</li>
+								))}
+							</ul>
 						)}
 					</div>
 				)}
@@ -127,9 +168,11 @@ export function DestructiveImpactCard({
 						className="flex items-center gap-2 text-[12.5px] font-medium"
 						style={{
 							color:
-								approvalState === "denied" || approvalState === "error"
-									? "var(--ink-muted)"
-									: "var(--status-danger)",
+								approvalState === "error"
+									? "var(--status-danger)"
+									: approvalState === "denied"
+										? "var(--ink-muted)"
+										: "var(--status-danger)",
 						}}
 					>
 						{approvalState === "denied" || approvalState === "error" ? (
@@ -138,9 +181,11 @@ export function DestructiveImpactCard({
 							<CheckCircle size={15} weight="regular" aria-hidden="true" />
 						)}
 						<span>
-							{approvalState === "denied"
-								? m.chat_card_receipt_declined()
-								: m.chat_card_receipt_approved()}
+							{approvalState === "error"
+								? m.chat_card_receipt_failed()
+								: approvalState === "denied"
+									? m.chat_card_receipt_declined()
+									: m.chat_card_receipt_approved()}
 						</span>
 					</div>
 				) : (

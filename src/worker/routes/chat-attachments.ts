@@ -4,19 +4,42 @@ import type { ChatAttachmentRef } from "../../shared/types";
 
 export const chatAttachmentsRoutes = new Hono<{ Bindings: Env }>();
 
-const ALLOWED_EXTENSIONS = new Set([
-	".png",
-	".jpg",
-	".jpeg",
-	".webp",
-	".pdf",
-	".txt",
-	".md",
-	".docx",
-	".xlsx",
-	".csv",
-	".pptx",
-]);
+const EXT_TO_CANONICAL_MIME: Record<string, string> = {
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".pdf": "application/pdf",
+	".txt": "text/plain",
+	".md": "text/markdown",
+	".csv": "text/csv",
+	".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+
+const ALLOWED_CLIENT_MIMES_BY_EXT: Record<string, ReadonlySet<string>> = {
+	".png": new Set(["image/png"]),
+	".jpg": new Set(["image/jpeg", "image/jpg"]),
+	".jpeg": new Set(["image/jpeg", "image/jpg"]),
+	".webp": new Set(["image/webp"]),
+	".pdf": new Set(["application/pdf"]),
+	".txt": new Set(["text/plain"]),
+	".md": new Set(["text/markdown", "text/plain", "text/x-markdown"]),
+	".csv": new Set(["text/csv", "text/plain", "application/vnd.ms-excel"]),
+	".docx": new Set([
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		"application/octet-stream",
+	]),
+	".xlsx": new Set([
+		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		"application/octet-stream",
+	]),
+	".pptx": new Set([
+		"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+		"application/octet-stream",
+	]),
+};
 
 const TEXT_OR_PDF_EXTENSIONS = new Set([".pdf", ".txt", ".md"]);
 const SAFE_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -27,9 +50,24 @@ function getExt(filename: string): string {
 	return dot >= 0 ? clean.slice(dot) : "";
 }
 
-function validateAttachment(filename: string, sizeBytes: number): { error?: string } {
+function validateAttachment(
+	filename: string,
+	sizeBytes: number,
+	clientMime: string,
+): { error?: string; canonicalMime?: string } {
 	const ext = getExt(filename);
-	if (!ext || !ALLOWED_EXTENSIONS.has(ext)) {
+	const canonicalMime = EXT_TO_CANONICAL_MIME[ext];
+	if (!ext || !canonicalMime) {
+		return { error: "ATTACHMENT_UNSUPPORTED_FORMAT" };
+	}
+	const normalizedMime = clientMime.split(";")[0]?.trim().toLocaleLowerCase("en-US") ?? "";
+	const allowedMimes = ALLOWED_CLIENT_MIMES_BY_EXT[ext];
+	if (
+		normalizedMime &&
+		normalizedMime !== "application/octet-stream" &&
+		allowedMimes &&
+		!allowedMimes.has(normalizedMime)
+	) {
 		return { error: "ATTACHMENT_UNSUPPORTED_FORMAT" };
 	}
 	if (sizeBytes <= 0) {
@@ -39,7 +77,7 @@ function validateAttachment(filename: string, sizeBytes: number): { error?: stri
 	if (sizeBytes > maxBytes) {
 		return { error: "ATTACHMENT_TOO_LARGE" };
 	}
-	return {};
+	return { canonicalMime };
 }
 
 chatAttachmentsRoutes.post("/", async (c) => {
@@ -57,15 +95,16 @@ chatAttachmentsRoutes.post("/", async (c) => {
 		return c.json({ ok: false, error: "missing_file" }, 400);
 	}
 
-	const check = validateAttachment(file.name, file.size);
-	if (check.error) {
-		return c.json({ ok: false, error: check.error }, 400);
+	const check = validateAttachment(file.name, file.size, file.type);
+	if (check.error || !check.canonicalMime) {
+		return c.json({ ok: false, error: check.error ?? "ATTACHMENT_UNSUPPORTED_FORMAT" }, 400);
 	}
 
 	const safeName = file.name.replace(/[^\p{L}\p{N}._ -]+/gu, "_").trim() || "attachment";
 	const fileId = `att-${crypto.randomUUID().slice(0, 12)}`;
 	const r2Key = `chat-attachments/${sessionId}/${fileId}`;
-	const mimeType = file.type || "application/octet-stream";
+	// Always store the server-derived canonical MIME (never trust attacker-supplied Content-Type)
+	const mimeType = check.canonicalMime;
 
 	const bytes = await file.arrayBuffer();
 	await c.env.KB_BUCKET.put(r2Key, bytes, {
@@ -96,8 +135,14 @@ chatAttachmentsRoutes.get("/:sessionId/:fileId", async (c) => {
 	}
 	const headers = new Headers();
 	obj.writeHttpMetadata(headers);
+	const rawName = obj.customMetadata?.filename ?? fileId;
+	const asciiFallback = rawName.replace(/[^\x20-\x7E]+/g, "_").replace(/"/g, "");
 	headers.set("X-Content-Type-Options", "nosniff");
 	headers.set("Cache-Control", "private, max-age=3600");
+	headers.set(
+		"Content-Disposition",
+		`attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(rawName)}`,
+	);
 	return new Response(obj.body, { headers });
 });
 

@@ -434,6 +434,7 @@ export function App() {
 				tasks={tasks}
 				users={users}
 				memories={kbMemories}
+				documents={kbDocuments}
 				onRefreshData={async () => {
 					await Promise.all([refreshWorkspace(), refreshKb()]);
 				}}

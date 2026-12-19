@@ -67,7 +67,11 @@ export function Composer({
 				e.preventDefault();
 				setDragOver(true);
 			}}
-			onDragLeave={() => setDragOver(false)}
+			onDragLeave={(e) => {
+				if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+					setDragOver(false);
+				}
+			}}
 			onDrop={handleDrop}
 			className="rounded-[12px] border transition-[border-color,background-color] duration-150"
 			style={{
@@ -80,6 +84,7 @@ export function Composer({
 			<div className="px-3 pt-2.5 pb-1.5">
 				<textarea
 					ref={textareaRef}
+					aria-label={m.chat_composer_live_placeholder()}
 					rows={2}
 					value={value}
 					onChange={(e) => onChange(e.target.value)}

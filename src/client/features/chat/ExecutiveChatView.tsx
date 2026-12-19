@@ -4,6 +4,8 @@ import { useAgent } from "agents/react";
 import { useCallback, useRef, useState } from "react";
 import type { PluginId } from "../../../shared/constants";
 import type {
+	ExecutiveAgentState,
+	KbDocument,
 	KbMemory,
 	PrivacyMode,
 	ReplyLanguageMode,
@@ -68,6 +70,7 @@ export interface ExecutiveChatViewProps {
 	tasks: readonly TaskWithDerived[];
 	users: readonly User[];
 	memories: readonly KbMemory[];
+	documents: readonly KbDocument[];
 	onRefreshData: () => Promise<void>;
 	onUndoAudit: (auditId: string, scope: "workspace" | "kb") => Promise<boolean>;
 	onResolveConflict: (
@@ -89,6 +92,7 @@ function ChatSession({
 	tasks,
 	users,
 	memories,
+	documents,
 	onRefreshData,
 	onUndoAudit,
 	onResolveConflict,
@@ -106,9 +110,17 @@ function ChatSession({
 	const optionsRef = useRef({ locale, replyLanguageMode, privacyMode });
 	optionsRef.current = { locale, replyLanguageMode, privacyMode };
 
-	const agent = useAgent({
+	const agent = useAgent<ExecutiveAgentState>({
 		agent: "executive-chat-agent",
 		name: threadId,
+		onStateUpdate: (nextState) => {
+			if (nextState?.replyLanguageMode) {
+				setReplyLanguageMode(nextState.replyLanguageMode);
+			}
+			if (nextState?.privacyMode) {
+				setPrivacyMode(nextState.privacyMode);
+			}
+		},
 	});
 
 	const {
@@ -312,6 +324,7 @@ function ChatSession({
 						tasks={tasks}
 						users={users}
 						memories={memories}
+						documents={documents}
 						onApproveTool={handleApproveTool}
 						onUndoAudit={onUndoAudit}
 						onResolveConflict={onResolveConflict}
@@ -358,6 +371,7 @@ export function ExecutiveChatView({
 	tasks,
 	users,
 	memories,
+	documents,
 	onRefreshData,
 	onUndoAudit,
 	onResolveConflict,
@@ -408,8 +422,8 @@ export function ExecutiveChatView({
 			if (!clean) return;
 			setThreads((prev) => {
 				const next = prev.map((t) =>
-					t.id === activeThreadId && t.title === m.chat_thread_default_title()
-						? { ...t, title: clean, updatedAt: Date.now() }
+					t.id === activeThreadId && !t.hasCustomTitle
+						? { ...t, title: clean, hasCustomTitle: true, updatedAt: Date.now() }
 						: t.id === activeThreadId
 							? { ...t, updatedAt: Date.now() }
 							: t,
@@ -466,6 +480,7 @@ export function ExecutiveChatView({
 				tasks={tasks}
 				users={users}
 				memories={memories}
+				documents={documents}
 				onRefreshData={onRefreshData}
 				onUndoAudit={onUndoAudit}
 				onResolveConflict={onResolveConflict}

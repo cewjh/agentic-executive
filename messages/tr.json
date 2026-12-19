@@ -342,6 +342,7 @@
 	"chat_card_receipt_undone": "Geri alındı",
 	"chat_card_receipt_approved": "Onaylandı ve uygulandı",
 	"chat_card_receipt_declined": "Reddedildi — değişiklik yapılmadı",
+	"chat_card_receipt_failed": "İşlem başarısız — detayları inceleyin",
 	"chat_card_workload_title": "Canlı ekip iş yükü",
 	"chat_card_workload_overdue": "{count} gecikmiş",
 	"chat_card_workload_p0": "{count} gecikmiş P0",
@@ -371,5 +372,7 @@
 	"chat_hitl_mode_hard_delete": "Kalıcı silme (geri alınamaz)",
 	"chat_hitl_mode_archive_only": "Yalnızca arşivle",
 	"chat_hitl_mode_reassign_and_archive": "Yeniden ata ve arşivle",
+	"chat_hitl_target_member": "Üye: {name}",
+	"chat_hitl_reassign_to": "Açık görevlerin atanacağı kişi: {name}",
 	"chat_kb_ingest_duplicate": "Aynı doküman Bilgi Merkezi'nde zaten aktif."
 }

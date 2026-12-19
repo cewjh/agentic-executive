@@ -342,6 +342,7 @@
 	"chat_card_receipt_undone": "Undone",
 	"chat_card_receipt_approved": "Approved and executed",
 	"chat_card_receipt_declined": "Declined — no changes made",
+	"chat_card_receipt_failed": "Execution failed — review details",
 	"chat_card_workload_title": "Live team workload",
 	"chat_card_workload_overdue": "{count} overdue",
 	"chat_card_workload_p0": "{count} overdue P0",
@@ -371,5 +372,7 @@
 	"chat_hitl_mode_hard_delete": "Hard delete (irreversible)",
 	"chat_hitl_mode_archive_only": "Archive only",
 	"chat_hitl_mode_reassign_and_archive": "Reassign & archive",
+	"chat_hitl_target_member": "Member: {name}",
+	"chat_hitl_reassign_to": "Reassigning open tasks to: {name}",
 	"chat_kb_ingest_duplicate": "Identical document is already active in Knowledge Hub."
 }
