@@ -1,7 +1,10 @@
-import { BookOpen, WarningCircle } from "@phosphor-icons/react";
+import { WarningCircle } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PluginId } from "../shared/constants";
 import type {
+	KbDocument,
+	KbMemory,
+	KbMemoryKind,
 	PluginSummary,
 	RemoveUserMode,
 	TaskStatus,
@@ -12,6 +15,8 @@ import type {
 import { AppShell } from "./components/shell/AppShell";
 import { Button, EmptyState } from "./components/ui";
 import { ChatPlaceholderView } from "./features/chat/ChatPlaceholderView";
+import { KnowledgeHubView } from "./features/knowledge/KnowledgeHubView";
+import { KnowledgeSourcePane } from "./features/knowledge/KnowledgeSourcePane";
 import { MarketplaceView } from "./features/marketplace/MarketplaceView";
 import { MemberEditorDialog } from "./features/workspace/MemberEditorDialog";
 import { statusLabel, TaskEditorDialog } from "./features/workspace/TaskEditorDialog";
@@ -20,18 +25,27 @@ import { WorkspaceHubView } from "./features/workspace/WorkspaceHubView";
 import {
 	type CreateTaskPayload,
 	type CreateUserPayload,
+	createKbMemory,
 	createTask,
 	createUser,
+	deleteKbDocument,
+	deleteKbMemory,
 	deleteTask,
+	fetchKbDocuments,
+	fetchKbMemories,
 	fetchPlugins,
 	fetchTasks,
 	fetchUsers,
 	fetchWorkload,
 	removeUser,
+	resolveKbConflict,
 	togglePlugin,
 	undoAuditAction,
+	undoKbAuditAction,
+	updateKbMemory,
 	updateTask,
 	updateUser,
+	uploadKbDocument,
 } from "./lib/api";
 import * as m from "./paraglide/messages.js";
 import { useLocale } from "./providers/LocaleProvider";
@@ -40,12 +54,18 @@ import { useShell } from "./providers/ShellProvider";
 export function App() {
 	// Subscribe to LocaleProvider version so every surface re-renders on zero-reload TR/EN switch
 	useLocale();
-	const { surface, setSurface, sidePane, openSidePane, pushToast, dismissToast } = useShell();
+	const { surface, setSurface, sidePane, openSidePane, pushToast, dismissToast, toasts } =
+		useShell();
 
 	const [plugins, setPlugins] = useState<PluginSummary[]>([]);
 	const [tasks, setTasks] = useState<TaskWithDerived[]>([]);
 	const [users, setUsers] = useState<User[]>([]);
 	const [workload, setWorkload] = useState<WorkloadResponse | null>(null);
+	const [kbDocuments, setKbDocuments] = useState<KbDocument[]>([]);
+	const [kbMemories, setKbMemories] = useState<KbMemory[]>([]);
+	const [activeIngests, setActiveIngests] = useState<
+		Array<{ workflowId: string; filename: string }>
+	>([]);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState(false);
 
@@ -63,10 +83,16 @@ export function App() {
 		setWorkload(nextWorkload);
 	}, []);
 
+	const refreshKb = useCallback(async () => {
+		const [nextDocs, nextMemories] = await Promise.all([fetchKbDocuments(), fetchKbMemories()]);
+		setKbDocuments(nextDocs);
+		setKbMemories(nextMemories);
+	}, []);
+
 	const refreshAll = useCallback(async () => {
 		setLoadError(false);
 		try {
-			const [nextPlugins] = await Promise.all([fetchPlugins(), refreshWorkspace()]);
+			const [nextPlugins] = await Promise.all([fetchPlugins(), refreshWorkspace(), refreshKb()]);
 			setPlugins(nextPlugins);
 		} catch {
 			setLoadError(true);
@@ -74,19 +100,19 @@ export function App() {
 		} finally {
 			setLoading(false);
 		}
-	}, [refreshWorkspace, pushToast]);
+	}, [refreshWorkspace, refreshKb, pushToast]);
 
 	useEffect(() => {
 		void refreshAll();
 	}, [refreshAll]);
 
-	const readyOperationalCount = useMemo(
-		() => plugins.filter((p) => p.enabled && p.availability.status === "ready").length,
+	const enabledPlugins = useMemo(
+		() => new Set<PluginId>(plugins.filter((p) => p.enabled).map((p) => p.id)),
 		[plugins],
 	);
 
-	const enabledPlugins = useMemo(
-		() => new Set<PluginId>(plugins.filter((p) => p.enabled).map((p) => p.id)),
+	const readyOperationalCount = useMemo(
+		() => plugins.filter((p) => p.enabled && p.availability.status === "ready").length,
 		[plugins],
 	);
 
@@ -107,6 +133,7 @@ export function App() {
 				message: m.task_updated_toast({ key: res.task.key }),
 				tone: "safe",
 				undoAuditId: res.auditId,
+				undoScope: "workspace",
 			});
 		} else {
 			const res = await createTask(payload);
@@ -115,6 +142,7 @@ export function App() {
 				message: m.task_created_toast({ key: res.task.key }),
 				tone: "safe",
 				undoAuditId: res.auditId,
+				undoScope: "workspace",
 			});
 		}
 	};
@@ -127,6 +155,7 @@ export function App() {
 				message: m.task_moved_toast({ key: res.task.key, status: statusLabel(nextStatus) }),
 				tone: "safe",
 				undoAuditId: res.auditId,
+				undoScope: "workspace",
 			});
 		} catch {
 			pushToast({ message: m.common_error_generic(), tone: "danger" });
@@ -141,6 +170,7 @@ export function App() {
 				message: m.task_updated_toast({ key: res.task.key }),
 				tone: "safe",
 				undoAuditId: res.auditId,
+				undoScope: "workspace",
 			});
 		} catch {
 			pushToast({ message: m.common_error_generic(), tone: "danger" });
@@ -155,6 +185,7 @@ export function App() {
 				message: m.task_deleted_toast({ key: task.key }),
 				tone: "warn",
 				undoAuditId: res.auditId,
+				undoScope: "workspace",
 			});
 		} catch {
 			pushToast({ message: m.common_error_generic(), tone: "danger" });
@@ -169,6 +200,7 @@ export function App() {
 				message: m.team_updated_toast({ name: res.user.name }),
 				tone: "safe",
 				undoAuditId: res.auditId,
+				undoScope: "workspace",
 			});
 		} else {
 			const res = await createUser(payload);
@@ -177,6 +209,7 @@ export function App() {
 				message: m.team_created_toast({ name: res.user.name }),
 				tone: "safe",
 				undoAuditId: res.auditId,
+				undoScope: "workspace",
 			});
 		}
 	};
@@ -192,26 +225,130 @@ export function App() {
 			message: m.team_removed_toast({ name: user.name }),
 			tone: res.reversible ? "warn" : "danger",
 			undoAuditId: res.reversible ? res.auditId : undefined,
+			undoScope: res.reversible ? "workspace" : undefined,
 		});
 	};
 
-	const handleUndo = async (auditId: string, toastId: string) => {
+	const handleUploadKbDocument = async (file: File) => {
+		const res = await uploadKbDocument(file);
+		if (res.duplicate) {
+			pushToast({ message: m.kb_upload_duplicate(), tone: "neutral" });
+		} else if (res.workflowId) {
+			setActiveIngests((prev) => [
+				{ workflowId: res.workflowId, filename: res.document.filename },
+				...prev,
+			]);
+		}
+		await refreshKb();
+	};
+
+	const handleIngestComplete = async (workflowId: string) => {
+		await refreshKb();
+		window.setTimeout(() => {
+			setActiveIngests((prev) => prev.filter((item) => item.workflowId !== workflowId));
+		}, 4000);
+	};
+
+	const handleDeleteKbDocument = async (doc: KbDocument) => {
 		try {
-			await undoAuditAction(auditId);
+			const res = await deleteKbDocument(doc.id);
+			await refreshKb();
+			pushToast({
+				message: m.kb_doc_deleted_toast({ title: doc.title }),
+				tone: "warn",
+				undoAuditId: res.auditId,
+				undoScope: "kb",
+			});
+		} catch {
+			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		}
+	};
+
+	const handleAddKbMemory = async (payload: { kind: KbMemoryKind; content: string }) => {
+		try {
+			const res = await createKbMemory({ ...payload, source: "inspector" });
+			await refreshKb();
+			if (res.outcome === "NOOP") {
+				pushToast({ message: m.kb_mem_noop_toast(), tone: "neutral" });
+			} else if (res.outcome === "CONFLICT") {
+				pushToast({ message: m.kb_mem_conflict_toast(), tone: "warn" });
+			} else {
+				pushToast({ message: m.kb_mem_saved_toast(), tone: "safe" });
+			}
+		} catch {
+			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		}
+	};
+
+	const handleUpdateKbMemory = async (
+		id: string,
+		payload: { kind: KbMemoryKind; content: string },
+	) => {
+		try {
+			await updateKbMemory(id, payload);
+			await refreshKb();
+			pushToast({ message: m.kb_mem_updated_toast(), tone: "safe" });
+		} catch {
+			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		}
+	};
+
+	const handleResolveKbConflict = async (
+		id: string,
+		resolution: "replace_old" | "keep_both" | "cancel",
+	) => {
+		try {
+			await resolveKbConflict(id, resolution);
+			await refreshKb();
+			pushToast({ message: m.kb_conflict_resolved_toast(), tone: "safe" });
+		} catch {
+			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		}
+	};
+
+	const handleDeleteKbMemory = async (memory: KbMemory) => {
+		try {
+			const res = await deleteKbMemory(memory.id);
+			await refreshKb();
+			pushToast({
+				message: m.kb_mem_deleted_toast(),
+				tone: "warn",
+				undoAuditId: res.auditId,
+				undoScope: "kb",
+			});
+		} catch {
+			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		}
+	};
+
+	const handleUndo = async (auditId: string, toastId: string) => {
+		const toast = toasts.find((t) => t.id === toastId);
+		try {
+			if (toast?.undoScope === "kb") {
+				await undoKbAuditAction(auditId);
+				await refreshKb();
+			} else {
+				await undoAuditAction(auditId);
+				await refreshWorkspace();
+			}
 			dismissToast(toastId);
-			await refreshWorkspace();
 			pushToast({ message: m.common_undone(), tone: "safe" });
 		} catch {
 			pushToast({ message: m.common_undo_failed(), tone: "danger" });
 		}
 	};
 
+	const isKbPane = sidePane?.kind === "kb-doc" || sidePane?.kind === "kb-memory";
 	const sidePaneTitle =
 		sidePane?.kind === "task"
 			? m.pane_title_task()
 			: sidePane?.kind === "member"
 				? m.pane_title_member()
-				: m.pane_title_workspace();
+				: sidePane?.kind === "kb-doc"
+					? m.pane_title_kb_doc()
+					: sidePane?.kind === "kb-memory"
+						? m.pane_title_kb_memory()
+						: m.pane_title_workspace();
 
 	const renderSurface = () => {
 		if (loading) {
@@ -265,28 +402,19 @@ export function App() {
 			);
 		}
 		if (surface === "knowledge") {
-			const kbOn = enabledPlugins.has("knowledge-hub");
 			return (
-				<div className="mx-auto flex w-full max-w-[720px] flex-col px-4 pt-16 pb-10 sm:px-6">
-					<EmptyState
-						icon={
-							kbOn ? (
-								<BookOpen size={20} weight="regular" aria-hidden="true" />
-							) : (
-								<WarningCircle size={20} weight="regular" aria-hidden="true" />
-							)
-						}
-						title={kbOn ? m.kb_placeholder_title() : m.kb_disabled_title()}
-						description={kbOn ? m.kb_placeholder_body() : m.kb_disabled_body()}
-						action={
-							kbOn ? undefined : (
-								<Button variant="primary" onClick={() => setSurface("marketplace")}>
-									{m.common_enable_in_marketplace()}
-								</Button>
-							)
-						}
-					/>
-				</div>
+				<KnowledgeHubView
+					pluginEnabled={enabledPlugins.has("knowledge-hub")}
+					documents={kbDocuments}
+					memories={kbMemories}
+					activeIngests={activeIngests}
+					onUploadDocument={handleUploadKbDocument}
+					onIngestComplete={(wfId) => void handleIngestComplete(wfId)}
+					onDeleteDocument={handleDeleteKbDocument}
+					onAddMemory={handleAddKbMemory}
+					onResolveConflict={handleResolveKbConflict}
+					onDeleteMemory={handleDeleteKbMemory}
+				/>
 			);
 		}
 		return (
@@ -304,21 +432,29 @@ export function App() {
 			<AppShell
 				enabledPlugins={enabledPlugins}
 				sidePaneTitle={sidePaneTitle}
-				onSidePaneExpandFull={() => setSurface("workspace")}
+				onSidePaneExpandFull={() => setSurface(isKbPane ? "knowledge" : "workspace")}
 				onUndoToast={(auditId, toastId) => void handleUndo(auditId, toastId)}
 				sidePaneContent={
-					<WorkspaceCompactPane
-						pluginEnabled={enabledPlugins.has("workspace-hub")}
-						target={sidePane}
-						tasks={tasks}
-						users={users}
-						workload={workload}
-						onMoveTaskStatus={handleMoveTaskStatus}
-						onReassignTask={handleReassignTask}
-						onEditTask={(t) => setPaneEditTask(t)}
-						onEditMember={(u) => setPaneEditMember(u)}
-						onInspectTask={(taskId) => openSidePane({ kind: "task", taskId })}
-					/>
+					isKbPane ? (
+						<KnowledgeSourcePane
+							target={sidePane}
+							memories={kbMemories}
+							onUpdateMemory={handleUpdateKbMemory}
+						/>
+					) : (
+						<WorkspaceCompactPane
+							pluginEnabled={enabledPlugins.has("workspace-hub")}
+							target={sidePane}
+							tasks={tasks}
+							users={users}
+							workload={workload}
+							onMoveTaskStatus={handleMoveTaskStatus}
+							onReassignTask={handleReassignTask}
+							onEditTask={(t) => setPaneEditTask(t)}
+							onEditMember={(u) => setPaneEditMember(u)}
+							onInspectTask={(taskId) => openSidePane({ kind: "task", taskId })}
+						/>
+					)
 				}
 			>
 				{renderSurface()}

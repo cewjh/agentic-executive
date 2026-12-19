@@ -1,6 +1,15 @@
 import type { PluginId } from "../../shared/constants";
 import type {
 	DeleteUserPreview,
+	KbDocument,
+	KbDocumentChunk,
+	KbDocumentStatus,
+	KbMemory,
+	KbMemoryKind,
+	KbMemoryStatus,
+	KbSearchResult,
+	KbUploadResponse,
+	MemorySaveResponse,
 	PluginSummary,
 	RemoveUserMode,
 	TaskPriority,
@@ -162,5 +171,109 @@ export async function fetchWorkload(): Promise<WorkloadResponse> {
 export async function undoAuditAction(auditId: string): Promise<UndoResponse> {
 	return requestJson<UndoResponse>(`/api/workspace/undo/${encodeURIComponent(auditId)}`, {
 		method: "POST",
+	});
+}
+
+// --- Knowledge Hub API ---
+
+export async function fetchKbDocuments(
+	params: { status?: KbDocumentStatus; q?: string } = {},
+): Promise<KbDocument[]> {
+	const qs = new URLSearchParams();
+	if (params.status) qs.set("status", params.status);
+	if (params.q?.trim()) qs.set("q", params.q.trim());
+	const suffix = qs.toString() ? `?${qs.toString()}` : "";
+	const data = await requestJson<{ documents: KbDocument[] }>(`/api/kb/documents${suffix}`);
+	return data.documents;
+}
+
+export async function uploadKbDocument(
+	file: File,
+	title?: string,
+	docFamilyId?: string,
+): Promise<KbUploadResponse> {
+	const form = new FormData();
+	form.append("file", file);
+	if (title?.trim()) form.append("title", title.trim());
+	if (docFamilyId?.trim()) form.append("docFamilyId", docFamilyId.trim());
+	const res = await fetch("/api/kb/documents", { method: "POST", body: form });
+	const data = (await res.json().catch(() => null)) as
+		| (KbUploadResponse & { error?: string })
+		| null;
+	if (!res.ok) {
+		throw new ApiError(res.status, data?.error ?? `http_${res.status}`);
+	}
+	return data as KbUploadResponse;
+}
+
+export async function fetchKbDocumentDetail(
+	id: string,
+): Promise<{ document: KbDocument; chunks: KbDocumentChunk[] }> {
+	return requestJson(`/api/kb/documents/${encodeURIComponent(id)}`);
+}
+
+export async function deleteKbDocument(
+	id: string,
+): Promise<{ document: KbDocument; auditId: string; deletedChunkCount: number }> {
+	return requestJson(`/api/kb/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function fetchKbMemories(
+	params: { status?: KbMemoryStatus; kind?: KbMemoryKind; q?: string } = {},
+): Promise<KbMemory[]> {
+	const qs = new URLSearchParams();
+	if (params.status) qs.set("status", params.status);
+	if (params.kind) qs.set("kind", params.kind);
+	if (params.q?.trim()) qs.set("q", params.q.trim());
+	const suffix = qs.toString() ? `?${qs.toString()}` : "";
+	const data = await requestJson<{ memories: KbMemory[] }>(`/api/kb/memories${suffix}`);
+	return data.memories;
+}
+
+export async function createKbMemory(payload: {
+	kind: KbMemoryKind;
+	content: string;
+	source?: string;
+}): Promise<MemorySaveResponse> {
+	return requestJson<MemorySaveResponse>("/api/kb/memories", {
+		method: "POST",
+		body: JSON.stringify(payload),
+	});
+}
+
+export async function updateKbMemory(
+	id: string,
+	payload: { kind?: KbMemoryKind; content?: string },
+): Promise<{ memory: KbMemory; auditId: string }> {
+	return requestJson(`/api/kb/memories/${encodeURIComponent(id)}`, {
+		method: "PATCH",
+		body: JSON.stringify(payload),
+	});
+}
+
+export async function resolveKbConflict(
+	id: string,
+	resolution: "replace_old" | "keep_both" | "cancel",
+): Promise<{ memory: KbMemory; auditId: string }> {
+	return requestJson(`/api/kb/memories/${encodeURIComponent(id)}/resolve-conflict`, {
+		method: "POST",
+		body: JSON.stringify({ resolution }),
+	});
+}
+
+export async function deleteKbMemory(id: string): Promise<{ memory: KbMemory; auditId: string }> {
+	return requestJson(`/api/kb/memories/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function undoKbAuditAction(auditId: string): Promise<UndoResponse> {
+	return requestJson<UndoResponse>(`/api/kb/undo/${encodeURIComponent(auditId)}`, {
+		method: "POST",
+	});
+}
+
+export async function searchKb(query: string): Promise<KbSearchResult> {
+	return requestJson<KbSearchResult>("/api/kb/search", {
+		method: "POST",
+		body: JSON.stringify({ query }),
 	});
 }

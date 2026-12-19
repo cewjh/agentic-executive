@@ -6,6 +6,8 @@ export type SidePaneTarget =
 	| { kind: "task"; taskId: string }
 	| { kind: "member"; userId: string }
 	| { kind: "workspace" }
+	| { kind: "kb-doc"; documentId: string }
+	| { kind: "kb-memory"; memoryId: string }
 	| null;
 
 export interface ToastItem {
@@ -13,6 +15,7 @@ export interface ToastItem {
 	message: string;
 	tone: "neutral" | "safe" | "warn" | "danger";
 	undoAuditId?: string;
+	undoScope?: "workspace" | "kb";
 }
 
 interface ShellContextValue {
