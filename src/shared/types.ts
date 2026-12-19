@@ -218,3 +218,27 @@ export interface MemorySaveResponse {
 	auditId?: string;
 	conflictCandidates?: KbMemory[];
 }
+
+export type ReplyLanguageMode = "auto" | "always_tr" | "always_en";
+export type PrivacyMode = "standard" | "zdr";
+
+export interface ChatAttachmentRef {
+	fileId: string;
+	r2Key: string;
+	filename: string;
+	mimeType: string;
+	sizeBytes: number;
+}
+
+export interface HitlApprovalPayload {
+	tier: 2 | 3;
+	code: string;
+	params: Record<string, string | number | boolean>;
+	preview?: unknown;
+}
+
+export interface ExecutiveAgentState {
+	locale: Locale;
+	replyLanguageMode: ReplyLanguageMode;
+	privacyMode: PrivacyMode;
+}

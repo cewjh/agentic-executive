@@ -1,0 +1,144 @@
+import type { HitlApprovalPayload, HitlDecision, HitlTier } from "../../shared/types";
+import { getUserDeletePreview } from "../workspace/service";
+
+export interface HitlEvaluation {
+	tier: HitlTier;
+	decision: HitlDecision;
+	reason?: HitlApprovalPayload;
+}
+
+export interface HitlDeps {
+	db: D1Database;
+}
+
+function asRecord(input: unknown): Record<string, unknown> {
+	return input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+}
+
+/**
+ * Deterministic server-side 4-tier HITL policy (Invariant #7).
+ * Never relies on prompt wording alone.
+ * - Tier 0 (Read/Search): not-applicable
+ * - Tier 1 (Single reversible write): approved (returns [Undo] receipt)
+ * - Tier 2 (Batch / ambiguous / conflict): user-approval with plan preview
+ * - Tier 3 (Irreversible / cascading blast radius): user-approval with server dry-run preview
+ */
+export async function evaluateToolHitlPolicy(
+	toolName: string,
+	rawInput: unknown,
+	deps?: HitlDeps,
+): Promise<HitlEvaluation> {
+	const input = asRecord(rawInput);
+
+	switch (toolName) {
+		case "workspace_search":
+		case "workspace_get_member_workload":
+		case "workspace_delete_preview":
+		case "kb_search":
+		case "web_search":
+			return { tier: 0, decision: "not-applicable" };
+
+		case "workspace_upsert_task":
+		case "kb_save_memory":
+		case "kb_ingest_attachment":
+			return { tier: 1, decision: "approved" };
+
+		case "workspace_bulk_reassign": {
+			const taskIds = Array.isArray(input.taskIds)
+				? input.taskIds.filter((x): x is string => typeof x === "string")
+				: [];
+			return {
+				tier: 2,
+				decision: "user-approval",
+				reason: {
+					tier: 2,
+					code: "hitl_bulk_reassign_plan",
+					params: {
+						count: taskIds.length,
+						toAssigneeId: typeof input.toAssigneeId === "string" ? input.toAssigneeId : "none",
+					},
+					preview: {
+						taskIds,
+						toAssigneeId: typeof input.toAssigneeId === "string" ? input.toAssigneeId : null,
+					},
+				},
+			};
+		}
+
+		case "workspace_manage_member": {
+			if (input.action !== "remove") {
+				return { tier: 1, decision: "approved" };
+			}
+			const userId = typeof input.userId === "string" ? input.userId : "";
+			let preview: unknown = null;
+			let activeTaskCount = 0;
+			let overdueP0Count = 0;
+			if (deps && userId) {
+				try {
+					const data = await getUserDeletePreview(deps.db, userId);
+					preview = data;
+					activeTaskCount = data.activeTaskCount;
+					overdueP0Count = data.overdueP0Tasks.length;
+				} catch {
+					preview = null;
+				}
+			}
+			return {
+				tier: 3,
+				decision: "user-approval",
+				reason: {
+					tier: 3,
+					code: "hitl_remove_member_impact",
+					params: {
+						userId,
+						mode: typeof input.mode === "string" ? input.mode : "hard_delete",
+						activeTaskCount,
+						overdueP0Count,
+					},
+					preview,
+				},
+			};
+		}
+
+		case "kb_delete_item": {
+			if (input.itemType !== "document") {
+				return { tier: 1, decision: "approved" };
+			}
+			const docId = typeof input.id === "string" ? input.id : "";
+			let title = docId;
+			let chunkCount = 0;
+			if (deps && docId) {
+				const row = await deps.db
+					.prepare("SELECT title, chunk_count FROM kb_documents WHERE id = ?")
+					.bind(docId)
+					.first<{ title: string; chunk_count: number }>();
+				if (row) {
+					title = row.title;
+					chunkCount = row.chunk_count;
+				}
+			}
+			return {
+				tier: 3,
+				decision: "user-approval",
+				reason: {
+					tier: 3,
+					code: "hitl_delete_doc_impact",
+					params: { documentId: docId, title, chunkCount },
+					preview: { documentId: docId, title, chunkCount },
+				},
+			};
+		}
+
+		default:
+			// Unknown tools fail closed to user approval
+			return {
+				tier: 2,
+				decision: "user-approval",
+				reason: {
+					tier: 2,
+					code: "hitl_unknown_tool",
+					params: { toolName },
+				},
+			};
+	}
+}

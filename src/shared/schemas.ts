@@ -243,3 +243,24 @@ export const UpdateMemoryInputSchema = z
 export const ResolveConflictInputSchema = z.object({
 	resolution: z.enum(["replace_old", "keep_both", "cancel"]),
 });
+
+export const ReplyLanguageModeSchema = z.enum(["auto", "always_tr", "always_en"]);
+export const PrivacyModeSchema = z.enum(["standard", "zdr"]);
+
+export const ChatBodyOptionsSchema = z.object({
+	locale: LocaleSchema.optional(),
+	replyLanguageMode: ReplyLanguageModeSchema.optional(),
+	privacyMode: PrivacyModeSchema.optional(),
+	attachments: z
+		.array(
+			z.object({
+				fileId: z.string().min(1),
+				r2Key: z.string().min(1),
+				filename: z.string().min(1),
+				mimeType: z.string().min(1),
+				sizeBytes: z.number().int().nonnegative(),
+			}),
+		)
+		.max(10)
+		.optional(),
+});
