@@ -1,0 +1,164 @@
+import { env, exports } from "cloudflare:workers";
+import { simulateReadableStream, stepCountIs, streamText, tool } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
+import { getEnabledPluginTools, setPluginEnabled } from "../../src/plugins/registry";
+import { evaluateToolHitlPolicy } from "../../src/worker/agent/hitl-policy";
+import { seedDemoData } from "../../src/worker/db/seed";
+
+async function execStatements(db: D1Database, sql: string) {
+	const cleaned = sql
+		.split("\n")
+		.filter((line) => !line.trimStart().startsWith("--"))
+		.join("\n");
+	const statements = cleaned
+		.split(";")
+		.map((s) => s.trim())
+		.filter((s) => s.length > 0);
+	for (const stmt of statements) {
+		await db.prepare(stmt).run();
+	}
+}
+
+describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () => {
+	beforeAll(async () => {
+		await execStatements(env.DB, schemaSql);
+	});
+
+	beforeEach(async () => {
+		await env.DB.batch([
+			env.DB.prepare("DELETE FROM audit_actions"),
+			env.DB.prepare("DELETE FROM tasks"),
+			env.DB.prepare("DELETE FROM users"),
+			env.DB.prepare("DELETE FROM installed_plugins"),
+		]);
+		await seedDemoData(env.DB);
+	});
+
+	it("exposes all 11 tools when plugins are enabled, excludes disabled plugins, and degrades web_search gracefully", async () => {
+		const all = await getEnabledPluginTools(env.DB, {
+			env,
+			locale: "en",
+			replyLanguageMode: "auto",
+			sessionId: "s-test",
+		});
+		expect(Object.keys(all.tools)).toHaveLength(11);
+
+		// web_search degrades gracefully without API key
+		const webTool = all.tools.web_search as unknown as {
+			execute: (input: { query: string }) => Promise<{ unavailable: boolean; reasonCode: string }>;
+		};
+		const webRes = await webTool.execute({ query: "Cloudflare Workers" });
+		expect(webRes.unavailable).toBe(true);
+		expect(webRes.reasonCode).toBe("missing_api_key");
+
+		// Disabling workspace-hub removes its 6 tools cleanly
+		await setPluginEnabled(env.DB, env, "workspace-hub", false);
+		const reduced = await getEnabledPluginTools(env.DB, {
+			env,
+			locale: "en",
+			replyLanguageMode: "auto",
+			sessionId: "s-test",
+		});
+		expect(Object.keys(reduced.tools)).toHaveLength(5);
+		expect(reduced.tools.workspace_search).toBeUndefined();
+	});
+
+	it("verifies AI SDK v7 streamText + toolApproval pauses on Tier-3 call without executing", async () => {
+		const executeSpy = vi.fn(async () => ({ deleted: true }));
+
+		const model = new MockLanguageModelV4({
+			doStream: async () => ({
+				stream: simulateReadableStream({
+					chunks: [
+						{ type: "stream-start", warnings: [] },
+						{
+							type: "tool-call",
+							toolCallId: "tc-1",
+							toolName: "workspace_manage_member",
+							input: JSON.stringify({ action: "remove", userId: "u-deniz", mode: "hard_delete" }),
+						},
+						{
+							type: "finish",
+							finishReason: { unified: "tool-calls", raw: "tool-calls" },
+							usage: {
+								inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+								outputTokens: { total: 5, text: 0, reasoning: 0 },
+							},
+						},
+					],
+				}),
+			}),
+		});
+
+		const result = streamText({
+			model,
+			prompt: "Remove Deniz",
+			stopWhen: stepCountIs(3),
+			tools: {
+				workspace_manage_member: tool({
+					description: "Manage member",
+					inputSchema: z.object({
+						action: z.enum(["create", "update", "remove"]),
+						userId: z.string(),
+						mode: z.string(),
+					}),
+					execute: executeSpy,
+				}),
+			},
+			toolApproval: async ({ toolCall }) => {
+				const evalRes = await evaluateToolHitlPolicy(toolCall.toolName, toolCall.input, {
+					db: env.DB,
+				});
+				if (evalRes.decision === "user-approval") {
+					return { type: "user-approval", reason: JSON.stringify(evalRes.reason) };
+				}
+				return evalRes.decision;
+			},
+		});
+
+		const parts: Array<{ type: string; approvalId?: string }> = [];
+		for await (const part of result.fullStream) {
+			parts.push({ type: part.type });
+		}
+
+		expect(parts.some((p) => p.type === "tool-approval-request")).toBe(true);
+		expect(executeSpy).not.toHaveBeenCalled();
+	});
+
+	it("supports chat attachment R2 upload -> stream -> delete and rejects invalid extensions", async () => {
+		const badForm = new FormData();
+		badForm.append("sessionId", "thread-1");
+		badForm.append("file", new File(["x"], "script.exe", { type: "application/octet-stream" }));
+		const badRes = await exports.default.fetch("http://localhost/api/chat/attachments", {
+			method: "POST",
+			body: badForm,
+		});
+		expect(badRes.status).toBe(400);
+
+		const goodForm = new FormData();
+		goodForm.append("sessionId", "thread-1");
+		goodForm.append("file", new File(["hello board"], "notes.md", { type: "text/markdown" }));
+		const upRes = await exports.default.fetch("http://localhost/api/chat/attachments", {
+			method: "POST",
+			body: goodForm,
+		});
+		expect(upRes.status).toBe(201);
+		const ref = (await upRes.json()) as { fileId: string; r2Key: string };
+
+		const getRes = await exports.default.fetch(
+			`http://localhost/api/chat/attachments/thread-1/${ref.fileId}`,
+		);
+		expect(getRes.status).toBe(200);
+		expect(getRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
+		expect(await getRes.text()).toBe("hello board");
+
+		const delRes = await exports.default.fetch(
+			`http://localhost/api/chat/attachments/thread-1/${ref.fileId}`,
+			{ method: "DELETE" },
+		);
+		expect(delRes.status).toBe(200);
+	});
+});

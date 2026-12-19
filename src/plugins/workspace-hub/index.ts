@@ -1,3 +1,4 @@
+import { createWorkspaceTools } from "../../worker/agent/tools/workspace-tools";
 import type { ExecutivePlugin } from "../contract";
 
 export const workspaceHubPlugin: ExecutivePlugin = {
@@ -8,11 +9,12 @@ export const workspaceHubPlugin: ExecutivePlugin = {
 	defaultEnabled: true,
 	checkAvailability: () => ({ status: "ready" }),
 	toolScopes: [
-		{ name: "workspace_list_tasks", riskTier: 0 },
+		{ name: "workspace_search", riskTier: 0 },
 		{ name: "workspace_get_member_workload", riskTier: 0 },
+		{ name: "workspace_delete_preview", riskTier: 0 },
 		{ name: "workspace_upsert_task", riskTier: 1 },
-		{ name: "workspace_batch_reassign", riskTier: 2 },
-		{ name: "workspace_remove_member", riskTier: 3 },
+		{ name: "workspace_bulk_reassign", riskTier: 2 },
+		{ name: "workspace_manage_member", riskTier: 3 },
 	],
-	createTools: () => ({}),
+	createTools: (ctx) => createWorkspaceTools(ctx.env.DB),
 };

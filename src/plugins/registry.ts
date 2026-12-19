@@ -1,3 +1,4 @@
+import type { ToolSet } from "ai";
 import type { PluginId } from "../shared/constants";
 import type { PluginSummary } from "../shared/types";
 import type { AppEnv } from "../worker/env";
@@ -73,17 +74,28 @@ export async function setPluginEnabled(
 	};
 }
 
+/**
+ * Returns active ToolSet across enabled plugins.
+ * Includes enabled plugins with graceful degradation (e.g., web-research returns
+ * { unavailable: true, reasonCode: "missing_api_key" } instead of throwing).
+ */
 export async function getEnabledPluginTools(
 	db: D1Database,
 	ctx: PluginContext,
-): Promise<Record<string, unknown>> {
+): Promise<{ tools: ToolSet; enabledPluginIds: PluginId[]; readyPluginIds: PluginId[] }> {
 	const plugins = await listPluginsWithState(db, ctx.env);
-	const tools: Record<string, unknown> = {};
+	const tools: ToolSet = {};
+	const enabledPluginIds: PluginId[] = [];
+	const readyPluginIds: PluginId[] = [];
 	for (const state of plugins) {
-		if (!state.enabled || state.availability.status !== "ready") continue;
+		if (!state.enabled) continue;
+		enabledPluginIds.push(state.id);
+		if (state.availability.status === "ready") {
+			readyPluginIds.push(state.id);
+		}
 		const plugin = PLUGIN_MAP.get(state.id);
 		if (!plugin) continue;
 		Object.assign(tools, plugin.createTools(ctx));
 	}
-	return tools;
+	return { tools, enabledPluginIds, readyPluginIds };
 }

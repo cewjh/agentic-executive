@@ -1,3 +1,4 @@
+import { createKbTools } from "../../worker/agent/tools/kb-tools";
 import type { ExecutivePlugin } from "../contract";
 
 export const knowledgeHubPlugin: ExecutivePlugin = {
@@ -9,9 +10,9 @@ export const knowledgeHubPlugin: ExecutivePlugin = {
 	checkAvailability: () => ({ status: "ready" }),
 	toolScopes: [
 		{ name: "kb_search", riskTier: 0 },
-		{ name: "kb_remember", riskTier: 1 },
-		{ name: "kb_resolve_conflict", riskTier: 2 },
-		{ name: "kb_delete_document", riskTier: 3 },
+		{ name: "kb_save_memory", riskTier: 1 },
+		{ name: "kb_ingest_attachment", riskTier: 1 },
+		{ name: "kb_delete_item", riskTier: 3 },
 	],
-	createTools: () => ({}),
+	createTools: (ctx) => createKbTools(ctx.env, ctx.locale, ctx.replyLanguageMode ?? "auto"),
 };

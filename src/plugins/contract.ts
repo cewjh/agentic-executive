@@ -1,5 +1,11 @@
+import type { ToolSet } from "ai";
 import type { Locale, PluginId } from "../shared/constants";
-import type { PluginAvailability, PluginCategory, PluginToolScope } from "../shared/types";
+import type {
+	PluginAvailability,
+	PluginCategory,
+	PluginToolScope,
+	ReplyLanguageMode,
+} from "../shared/types";
 import type { AppEnv } from "../worker/env";
 
 export type { PluginAvailability, PluginCategory, PluginId, PluginToolScope };
@@ -7,6 +13,7 @@ export type { PluginAvailability, PluginCategory, PluginId, PluginToolScope };
 export interface PluginContext {
 	env: AppEnv;
 	locale: Locale;
+	replyLanguageMode?: ReplyLanguageMode;
 	sessionId?: string;
 }
 
@@ -19,5 +26,5 @@ export interface ExecutivePlugin {
 	requiredEnvHint?: string;
 	checkAvailability(env: AppEnv): PluginAvailability;
 	toolScopes: readonly PluginToolScope[];
-	createTools(ctx: PluginContext): Record<string, unknown>;
+	createTools(ctx: PluginContext): ToolSet;
 }

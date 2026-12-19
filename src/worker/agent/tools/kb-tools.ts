@@ -1,0 +1,107 @@
+import { type ToolSet, tool } from "ai";
+import { z } from "zod";
+import type { Locale } from "../../../shared/constants";
+import { KbMemoryKindSchema } from "../../../shared/schemas";
+import type { ReplyLanguageMode } from "../../../shared/types";
+import type { AppEnv } from "../../env";
+import { hybridSearchKnowledge } from "../../kb/retrieval";
+import {
+	createDocumentUpload,
+	createKbServiceDeps,
+	deleteDocument,
+	deleteMemory,
+	saveMemory,
+} from "../../kb/service";
+import { buildPostRagLanguageAnchor } from "../prompts";
+
+export function createKbTools(
+	env: AppEnv,
+	locale: Locale,
+	replyLanguageMode: ReplyLanguageMode = "auto",
+): ToolSet {
+	const deps = createKbServiceDeps(env);
+
+	return {
+		kb_search: tool({
+			description:
+				"Hybrid semantic (embeddinggemma-2 768d) + D1 FTS5 search over active Knowledge Hub documents and memories.",
+			inputSchema: z.object({
+				query: z.string().min(1).max(2000),
+				topKDocs: z.number().int().min(1).max(12).optional(),
+				topKMemories: z.number().int().min(1).max(10).optional(),
+			}),
+			execute: async ({ query, topKDocs, topKMemories }) => {
+				const result = await hybridSearchKnowledge(
+					{
+						db: env.DB,
+						ai: env.AI,
+						docsIndex: env.KB_DOCS_INDEX,
+						memoriesIndex: env.KB_MEMORIES_INDEX,
+					},
+					{ query, topKDocs, topKMemories },
+				);
+				return {
+					...result,
+					languageAnchor: buildPostRagLanguageAnchor(locale, replyLanguageMode),
+				};
+			},
+		}),
+
+		kb_save_memory: tool({
+			description:
+				"Save a durable fact, preference, rule, or episode into Knowledge Hub memories using 4-step conflict detection (NOOP/ADD/SUPERSEDE/CONFLICT).",
+			inputSchema: z.object({
+				kind: KbMemoryKindSchema.default("fact"),
+				content: z.string().min(1).max(2000),
+				source: z.string().min(1).max(120).default("chat"),
+			}),
+			execute: async (input) => {
+				const res = await saveMemory(deps, input);
+				return { ...res, undoScope: "kb" as const };
+			},
+		}),
+
+		kb_delete_item: tool({
+			description:
+				"Soft-delete a Knowledge Hub memory (Tier 1 reversible) or document (Tier 3 requires user approval) with immediate zero-zombie removal.",
+			inputSchema: z.object({
+				itemType: z.enum(["document", "memory"]),
+				id: z.string().min(1),
+			}),
+			execute: async ({ itemType, id }) => {
+				if (itemType === "document") {
+					const res = await deleteDocument(deps, id);
+					return { deleted: true, itemType, id, ...res, undoScope: "kb" as const };
+				}
+				const res = await deleteMemory(deps, id);
+				return { deleted: true, itemType, id, ...res, undoScope: "kb" as const };
+			},
+		}),
+
+		kb_ingest_attachment: tool({
+			description:
+				"Start the durable KnowledgeIngestWorkflow for an uploaded R2 chat attachment (returns workflowId immediately for live SSE progress).",
+			inputSchema: z.object({
+				r2Key: z.string().min(1),
+				filename: z.string().min(1),
+				mimeType: z.string().min(1),
+				title: z.string().min(1).max(200).optional(),
+			}),
+			execute: async ({ r2Key, filename, mimeType, title }) => {
+				const obj = await env.KB_BUCKET.get(r2Key);
+				if (!obj) {
+					throw new Error("ATTACHMENT_NOT_FOUND");
+				}
+				const bytes = await obj.arrayBuffer();
+				const upload = await createDocumentUpload(deps, {
+					filename,
+					mimeType,
+					bytes,
+					title,
+					locale,
+				});
+				return upload;
+			},
+		}),
+	};
+}

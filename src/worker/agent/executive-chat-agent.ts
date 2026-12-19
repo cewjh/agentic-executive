@@ -1,20 +1,116 @@
-import { AIChatAgent } from "@cloudflare/ai-chat";
-import type { GenerateTextOnFinishCallback, ToolSet } from "ai";
+import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
+import {
+	convertToModelMessages,
+	createUIMessageStream,
+	createUIMessageStreamResponse,
+	type GenerateTextOnFinishCallback,
+	stepCountIs,
+	streamText,
+	type ToolSet,
+} from "ai";
+import { getEnabledPluginTools } from "../../plugins/registry";
+import { ChatBodyOptionsSchema } from "../../shared/schemas";
+import type { ExecutiveAgentState } from "../../shared/types";
+import { createRoutedChatModel } from "../llm/router";
+import { stripHistoricalBase64Payloads } from "./history-hygiene";
+import { evaluateToolHitlPolicy } from "./hitl-policy";
+import { buildSystemPrompt } from "./prompts";
 
 /**
- * Minimal AIChatAgent Durable Object stub for Plan 003 scaffold.
- * chatRecovery is enabled by default in @cloudflare/ai-chat@0.13.0.
- * Full model routing, plugin tools, and 4-tier HITL engine arrive in Plan 006.
+ * Durable ExecutiveChatAgent Durable Object (Plan 006).
+ * - chatRecovery is enabled by default in @cloudflare/ai-chat@0.13.0 (never set inside onStart!)
+ * - Persists locale, replyLanguageMode, and privacyMode in DO state (zero AsyncLocalStorage).
+ * - Uses AI SDK v7 streamText + toolApproval for deterministic server-side Tier 0-3 HITL.
  */
-export class ExecutiveChatAgent extends AIChatAgent<Env> {
+export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 	override chatStreamStallTimeoutMs = 60_000;
 
+	override initialState: ExecutiveAgentState = {
+		locale: "en",
+		replyLanguageMode: "auto",
+		privacyMode: "standard",
+	};
+
 	override async onChatMessage(
-		_onFinish: GenerateTextOnFinishCallback<ToolSet>,
+		onFinish: GenerateTextOnFinishCallback<ToolSet>,
+		options?: OnChatMessageOptions,
 	): Promise<Response | undefined> {
-		return Response.json(
-			{ ok: false, error: "chat_not_implemented_until_plan_006" },
-			{ status: 501 },
-		);
+		const parsedBody = ChatBodyOptionsSchema.safeParse(options?.body ?? {});
+		const currentState = this.state ?? this.initialState;
+		const locale =
+			parsedBody.success && parsedBody.data.locale ? parsedBody.data.locale : currentState.locale;
+		const replyLanguageMode =
+			parsedBody.success && parsedBody.data.replyLanguageMode
+				? parsedBody.data.replyLanguageMode
+				: currentState.replyLanguageMode;
+		const privacyMode =
+			parsedBody.success && parsedBody.data.privacyMode
+				? parsedBody.data.privacyMode
+				: currentState.privacyMode;
+
+		if (
+			locale !== currentState.locale ||
+			replyLanguageMode !== currentState.replyLanguageMode ||
+			privacyMode !== currentState.privacyMode
+		) {
+			this.setState({ locale, replyLanguageMode, privacyMode });
+		}
+
+		const { tools, enabledPluginIds, readyPluginIds } = await getEnabledPluginTools(this.env.DB, {
+			env: this.env,
+			locale,
+			replyLanguageMode,
+			sessionId: this.name,
+		});
+
+		const system = buildSystemPrompt({
+			locale,
+			replyLanguageMode,
+			enabledPlugins: enabledPluginIds,
+			standaloneMode: readyPluginIds.length === 0,
+		});
+
+		const { model } = createRoutedChatModel(this.env, { privacyMode });
+		const sanitized = stripHistoricalBase64Payloads(this.messages);
+		const modelMessages = await convertToModelMessages(sanitized);
+		const db = this.env.DB;
+
+		const stream = createUIMessageStream({
+			execute: async ({ writer }) => {
+				writer.write({
+					type: "data-status",
+					data: { code: "trace_thinking", params: {} },
+					transient: true,
+				});
+
+				const result = streamText({
+					model,
+					system,
+					messages: modelMessages,
+					tools,
+					toolChoice: "auto",
+					maxOutputTokens: 2048,
+					stopWhen: stepCountIs(6),
+					abortSignal: options?.abortSignal,
+					toolApproval: async ({ toolCall }) => {
+						const evaluation = await evaluateToolHitlPolicy(toolCall.toolName, toolCall.input, {
+							db,
+						});
+						if (evaluation.decision === "user-approval") {
+							return {
+								type: "user-approval",
+								reason: JSON.stringify(evaluation.reason ?? {}),
+							};
+						}
+						return evaluation.decision;
+					},
+					onFinish,
+				});
+
+				writer.merge(result.toUIMessageStream({ sendReasoning: true }));
+			},
+		});
+
+		return createUIMessageStreamResponse({ stream });
 	}
 }

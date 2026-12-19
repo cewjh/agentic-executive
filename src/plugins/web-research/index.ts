@@ -1,3 +1,4 @@
+import { createWebTools } from "../../worker/agent/tools/web-tools";
 import type { ExecutivePlugin } from "../contract";
 
 export const webResearchPlugin: ExecutivePlugin = {
@@ -19,5 +20,5 @@ export const webResearchPlugin: ExecutivePlugin = {
 		return { status: "ready" };
 	},
 	toolScopes: [{ name: "web_search", riskTier: 0 }],
-	createTools: () => ({}),
+	createTools: (ctx) => createWebTools(ctx.env),
 };

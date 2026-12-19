@@ -2,6 +2,7 @@ import { routeAgentRequest } from "agents";
 import { Hono } from "hono";
 import { ExecutiveChatAgent } from "./agent/executive-chat-agent";
 import { checkDatabaseHealth } from "./db/queries";
+import { chatAttachmentsRoutes } from "./routes/chat-attachments";
 import { kbRoutes } from "./routes/kb";
 import { pluginsRoutes } from "./routes/plugins";
 import { workspaceRoutes } from "./routes/workspace";
@@ -35,6 +36,7 @@ app.get("/api/health", async (c) => {
 app.route("/api/plugins", pluginsRoutes);
 app.route("/api/workspace", workspaceRoutes);
 app.route("/api/kb", kbRoutes);
+app.route("/api/chat/attachments", chatAttachmentsRoutes);
 
 app.all("/agents/*", async (c) => {
 	const response = await routeAgentRequest(c.req.raw, c.env);
