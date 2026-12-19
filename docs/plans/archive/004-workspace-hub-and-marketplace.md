@@ -106,16 +106,16 @@ export interface ExecutivePlugin {
 - Every task/member click inside the Chat compact pane updates the Right Split Side-Pane live; toggling a plugin off in Marketplace immediately updates Left Rail items and shows the `"Standalone Mode"` capability pill when 0 operational plugins remain active.
 
 ## 6. Atomic Commit Sequence
-- [ ] **Commit 1 (WP1):** `feat(design): add OKLCH tokens, Geist typography, providers, and Layout A shell`
+- [x] **Commit 1 (WP1):** `feat(design): add OKLCH tokens, Geist typography, providers, and Layout A shell`
   - Files: `src/client/styles/tokens.css`, `src/client/providers/*`, `src/client/components/ui/*`, `src/client/components/shell/*`, `src/client/index.css`, `index.html`, `messages/*.json` (shell keys)
   - Proof: `npm run verify:fast && npm run build` passes; zero raw hex in components outside `tokens.css`.
-- [ ] **Commit 2 (WP2):** `feat(workspace): add ExecutivePlugin registry, Workspace Hub D1 API, and worker tests`
+- [x] **Commit 2 (WP2):** `feat(workspace): add ExecutivePlugin registry, Workspace Hub D1 API, and worker tests`
   - Files: `src/plugins/**`, `src/worker/workspace/service.ts`, `src/worker/routes/plugins.ts`, `src/worker/routes/workspace.ts`, `src/worker/index.ts`, `tests/worker/workspace-and-plugins.worker.test.ts`
   - Proof: `npm run test:worker` verifies plugin toggle, CRUD, relative `Overdue`, live `Team Workload %`, soft-delete + `[Undo]`, Tier-3 delete preview, and `Web Research` graceful `missing_api_key`.
-- [ ] **Commit 3 (WP3):** `feat(ui): implement Marketplace and unified Workspace Hub views with split pane`
+- [x] **Commit 3 (WP3):** `feat(ui): implement Marketplace and unified Workspace Hub views with split pane`
   - Files: `src/client/features/marketplace/*`, `src/client/features/workspace/*`, `src/client/features/chat/ChatPlaceholderView.tsx`, `src/client/lib/api.ts`, `src/client/App.tsx`, `messages/*.json`
   - Proof: `npm run verify:fast && npm run build` passes; zero missing Paraglide translation keys between `en.json` and `tr.json`.
-- [ ] **Commit 4 (Final — Live Deploy + Archive):** Run `wrangler deploy`, smoke-test Workspace Hub CRUD, live Workload/Overdue math, and Marketplace toggles on the live `workers.dev` URL, archive `004-workspace-hub-and-marketplace.md`, and sync findings into Plans `005`–`007` and `docs/NOW.md`.
+- [x] **Commit 4 (Final — Live Deploy + Archive):** Run `wrangler deploy`, smoke-test Workspace Hub CRUD, live Workload/Overdue math, and Marketplace toggles on the live `workers.dev` URL, archive `004-workspace-hub-and-marketplace.md`, and sync findings into Plans `005`–`007` and `docs/NOW.md`.
   - Proof: Live smoke check green (`0` console/`>=400` errors); Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
 
 ## 7. Pitfalls & Platform Guardrails
@@ -129,3 +129,23 @@ export interface ExecutivePlugin {
 - **WP1 (UI Foundation & Shell) || WP2 (Plugin Registry + Workspace D1 API & Worker Tests)** — disjoint files, run in parallel!
 - **WP3 (Marketplace + Workspace Hub UI)** — sequential after WP1 & WP2 contracts land.
 - **Checkpoint Loop:** Blind Reviewer audit after WP1+WP2 and after WP3 (`VERDICT: PASS` / `BLOCKED` -> Fix -> Re-Review until `PASS`) -> `npm run verify:fast && npm run build` -> Pre-flight sync into Plans `005`–`007` -> Archive `004`.
+
+## 9. Completion Notes & Verified Baselines (2026-12-19)
+- **Live URL:** `https://agentic-executive.cewjh-i.workers.dev` (Version ID `878de0c1-e369-4726-a20b-ed1221ecff58`, startup `85 ms`)
+- **Observed Live Smoke Checks:**
+  - `GET /` -> `200`, `<title>Agentic Executive</title>`
+  - `GET /api/health` -> `200`, `{"ok":true,"env":"production","db":true}`
+  - `GET /api/plugins` -> `200`, `3` plugins (`web-research` `missing_api_key`)
+  - `GET /api/workspace/workload` -> `200`, Deniz `115%`, `2` overdue P0s, `1` overloaded
+  - `GET /api/workspace/users/u-deniz/delete-preview` -> `200`, `activeTaskCount: 3`, `totalEstimatedHours: 46`, `overdueP0Tasks: 2`
+  - `POST /api/workspace/tasks` -> `201` (`t-12b3461a-482`) -> `DELETE /api/workspace/tasks/t-12b3461a-482` -> `200` (soft-deleted cleanly)
+- **Verified Code & Quality Baselines (sync into Plans `005`–`007` pre-flight):**
+  - Shared DTOs/schemas added in `src/shared/types.ts` and `src/shared/schemas.ts` (`PluginSummary`, `DeleteUserPreview`, `WorkloadResponse`, `UndoResponse`, `CreateUserInputSchema`, `UpdateUserInputSchema`, `RemoveUserInputSchema`, `CreateTaskInputSchema`, `UpdateTaskInputSchema`).
+  - `src/worker/db/queries.ts` exports `countAllUsers` (used by `POST /api/workspace/seed` prod guard).
+  - `src/client/components/ui/Dialog.tsx` exports `trapFocusInContainer` reused by `AlertDialog` and `CommandPalette`.
+  - `messages/en.json` & `messages/tr.json`: `185/185` exact 1:1 key parity; zero raw hex outside `src/client/styles/tokens.css` and `index.html`.
+  - `biome check .`: `71` files, `0` errors, `0` warnings.
+  - `vitest run`: `4/4` test files, `16/16` tests passed (`4.59s`).
+  - `vite build`: Worker `2,797.10 kB` (`703.84 kB` gzip), Client `389.31 kB` (`108.81 kB` gzip).
+- **Blind Reviewer Gate:** `VERDICT: PASS` (`d87c4098-315c-46c9-9e6d-8a8e4a540548`) after resolving 5 `MAJOR` + key `MINOR` findings in `286e69f`.
+- **Commits:** `92addef` (WP1), `ca88efe` (WP2), `2907825` (WP3), `286e69f` (review fixes).
