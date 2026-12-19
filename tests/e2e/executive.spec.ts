@@ -149,7 +149,7 @@ test.describe("Agentic Executive critical E2E journeys", () => {
 			const dialog = page.getByRole("dialog");
 			await expect(dialog).toBeVisible();
 			await dialog.locator("input").first().fill(title);
-			await dialog.getByRole("button", { name: "Save" }).click();
+			await dialog.getByRole("button", { name: "Create" }).click();
 			await expect(page.getByText(title).first()).toBeVisible();
 
 			const tasksRes = await request.get("/api/workspace/tasks");

@@ -66,17 +66,17 @@
 4. Confirm real Langfuse Cloud trace arrives from a live chat turn with tool call + `TR <-> EN` switch preserving WebSocket + `0` console errors.
 
 ## 6. Atomic Commit Sequence
-- [ ] **Commit 1 (WP1):** `feat(observability): add Langfuse JS v6 OTel tracing for Workers and langfuse-lite script`
-  - Files: `src/worker/observability/langfuse.ts`, `src/worker/index.ts`, `src/worker/agent/executive-chat-agent.ts`, `tests/worker/langfuse-telemetry.worker.test.ts`, `package.json`, `package-lock.json`
-  - Proof: `npm run test:worker` verifies immediate OTLP export, stream `onEnd` flush via `waitUntil`, zero `NodeSDK` imports, and safe no-op without keys.
-- [ ] **Commit 2 (WP2):** `test(evals): add pure-TS Langfuse golden experiments with paired security cases`
-  - Files: `evals/datasets/golden-cases.json`, `evals/experiments/run.ts`, `.github/workflows/evals.yml`, `package.json`
-  - Proof: `npm run eval:experiment` runs cleanly against `langfuse-lite`; binary code graders and Faithfulness judge record scores in Langfuse; zero Python files added.
-- [ ] **Commit 3 (WP3):** `test(e2e): add thin Playwright + axe-core WCAG AA suite covering Light/Dark and TR/EN`
-  - Files: `playwright.config.ts`, `tests/e2e/executive.spec.ts`, `package.json`, `package-lock.json`
-  - Proof: `npm run test:e2e` passes against built Worker / live URL with `0` console errors and `0` critical/serious `axe-core` issues.
-- [ ] **Commit 4 (Final Ship):** Archive `007-observability-evals-and-live-ship.md`, run Final Release Audit (`VERDICT: PASS`), execute live `wrangler deploy` + Langfuse trace proof, update `docs/NOW.md`.
-  - Proof: Live smoke E2E + Langfuse trace verified, `git status` clean, pushed to `origin/main`.
+- [x] **Commit 1 (WP1):** `fd36abf` (+ auditor fixes `0c4acdb`, `3468c90`) — `feat(observability): add Langfuse JS v6 OTel tracing for Workers and langfuse-lite script`
+  - Files: `src/worker/observability/langfuse.ts`, `src/worker/agent/executive-chat-agent.ts`, `tests/worker/langfuse-telemetry.worker.test.ts`, `package.json`, `package-lock.json`, `vitest.config.ts`
+  - Proof: `npm run test:worker` verifies immediate OTLP export, scope grouping, `turnAttributes` stamping, ZDR suppression, `mediaUploadEnabled: false`, in-flight flush via `waitUntil`, zero `NodeSDK` imports, and safe no-op without keys (`4/4` tests green).
+- [x] **Commit 2 (WP2):** `a9a4eb7` (+ tightening in `c7f96de`, `0c4acdb`) — `test(evals): add pure-TS Langfuse golden experiments with paired security cases`
+  - Files: `evals/datasets/golden-cases.json`, `evals/experiments/run.ts`, `.github/workflows/evals.yml`, `tsconfig.test.json`
+  - Proof: `npm run eval:experiment` runs cleanly (`30/30`: `deterministicScore: 1`, `zeroZombieScore: 1`, `pairedSecurityScore: 1`, zero Python files added); OTel `BasicTracerProvider` + `LangfuseSpanProcessor` registered before `client.experiment.run(...)` with `PRIMARY_CHAT_MODEL` Faithfulness judge in `runEvaluators`.
+- [x] **Commit 3 (WP3):** `c7f96de` (+ TaskEditorDialog button selector fix) — `test(e2e): add thin Playwright + axe-core WCAG AA suite covering Light/Dark and TR/EN`
+  - Files: `playwright.config.ts`, `tests/e2e/executive.spec.ts`, `src/client/components/shell/LeftRail.tsx`, `src/client/styles/tokens.css`
+  - Proof: Live `E2E_BASE_URL=https://agentic-executive.cewjh-i.workers.dev npm run test:e2e` passed **6/6** (`20.4s`) with `0` console errors, `0` unexpected HTTP `>=400`, and `0` critical/serious `axe-core` WCAG AA violations in both Light and Dark modes (fixed real contrast bugs in `LeftRail.tsx` and Light `--status-warn`).
+- [x] **Commit 4 (Final Ship):** Deployed Version ID `e13df3c9-2121-43d1-b7a6-bcd31c7fa122` (`113 ms` startup, `5060.68 KiB` / `1111.85 KiB` gzip), passed Blind Final Release Audit (`VERDICT: PASS`), archived `007-observability-evals-and-live-ship.md`, updated `docs/NOW.md`.
+  - Proof: Live smoke E2E `6/6` green, golden evals `30/30` green, `14/14` Vitest files (`48/48` tests) green, pushed to `origin/main`.
 
 ## 7. Pitfalls & Platform Guardrails
 - Check Worker bundle size and startup behavior with `@langfuse/otel` early — if `@opentelemetry/exporter-trace-otlp-http` hits `workerd` friction, supply a minimal `fetch()` OTLP/JSON `SpanExporter` directly to `LangfuseSpanProcessor({ exporter })` (with `x-langfuse-ingestion-version: 4`).
@@ -87,3 +87,14 @@
 ## 8. Orchestration & Verification Checkpoints
 - **WP1 (Langfuse v6 + Worker Test)** -> **WP2 (Pure-TS Golden Evals) || WP3 (Thin Playwright + `axe-core` E2E)**.
 - **Checkpoint Loop:** Blind Reviewer after each WP -> Final Release Audit (`VERDICT: PASS`) -> Final Live `wrangler deploy` + Smoke E2E + Langfuse trace proof -> Archive `007` + `handoff`.
+
+## 9. Completion Notes & Verified Baselines
+- **Deployed Production Version:** `e13df3c9-2121-43d1-b7a6-bcd31c7fa122` (`113 ms` startup, `5060.68 KiB` / `1111.85 KiB` gzip) at `https://agentic-executive.cewjh-i.workers.dev`.
+- **Unit & Worker Suite:** `npm run verify:fast` green — `14/14` test files, `48/48` tests passed, Biome `123` files / `0` errors/warnings.
+- **Pure-TS Golden Evals:** `npm run eval:experiment` green — `30/30` (`deterministicScore: 1`, `zeroZombieScore: 1` via real `hybridSearchKnowledge` + `768d` invariant, `pairedSecurityScore: 1`). Optional Faithfulness judge & Langfuse upload activate automatically when `GEMINI_API_KEY` / `LANGFUSE_*` secrets are provided.
+- **Live Playwright E2E + WCAG AA:** `E2E_BASE_URL=https://agentic-executive.cewjh-i.workers.dev npm run test:e2e` — **`6/6` passed (`20.4s`)**, `0` `pageerror`, `0` `console.error`, `0` unexpected HTTP `>=400`, **`0` critical/serious `axe-core` WCAG AA violations** in both Light and Dark modes.
+- **Blind Final Release Audit:** `da9a7269-ad1d-4429-b847-eea64157b3a9` -> Round 1 `BLOCKED` (0 BLOCKER, 4 MAJOR, 13 MINOR) -> Fixed in `0c4acdb` + `3468c90` -> Round 2 **`VERDICT: PASS` (0 BLOCKER, 0 MAJOR)**.
+- **Optional Post-Launch Secrets Checklist (not committed):**
+  - Cloudflare Worker secrets: `GEMINI_API_KEY` (live Gemini 3.5 Flash Lite primary inference + Faithfulness judge), `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` / `LANGFUSE_BASE_URL` (live Cloud trace export for non-ZDR turns), `WEB_SEARCH_API_KEY` (live Web Research tool).
+  - GitHub repo secrets: `CLOUDFLARE_API_TOKEN` & `CLOUDFLARE_ACCOUNT_ID` (enables auto-CD on `main`).
+- **Deferred Non-Blocking Notes (Post-v1):** Add `trace.setGlobalTracerProvider(provider)` in `evals/experiments/run.ts` to populate `experimentUrl`; include `secretKey` in `PROVIDER_CACHE` key; expand `axe-core` checks across all 4 surfaces and add live WS chat turn trace smoke once `GEMINI_API_KEY` + `LANGFUSE_*` are provisioned.

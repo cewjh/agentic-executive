@@ -10,6 +10,8 @@
 			"!**/src/client/paraglide",
 			"!**/worker-configuration.d.ts",
 			"!**/coverage",
+			"!**/test-results",
+			"!**/playwright-report",
 			"!**/package-lock.json",
 			"!**/project.inlang"
 		]
