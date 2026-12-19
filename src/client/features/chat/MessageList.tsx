@@ -371,13 +371,14 @@ export function MessageList({
 							const mem = rawOutput.memory as KbMemory | undefined;
 							const auditId = typeof rawOutput.auditId === "string" ? rawOutput.auditId : undefined;
 							if (outcome === "CONFLICT" && mem) {
-								const existing = mem.conflictWithId
-									? memories.find((item) => item.id === mem.conflictWithId)
+								const liveMem = memories.find((item) => item.id === mem.id) ?? mem;
+								const existing = liveMem.conflictWithId
+									? memories.find((item) => item.id === liveMem.conflictWithId)
 									: undefined;
 								bodyBlocks.push(
 									<ConflictMemoryCard
 										key={`${msg.id}-conf-${toolCallId}`}
-										memory={mem}
+										memory={liveMem}
 										existingMemory={existing}
 										onResolve={onResolveConflict}
 									/>,

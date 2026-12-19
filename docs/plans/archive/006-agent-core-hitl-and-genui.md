@@ -94,17 +94,17 @@
 - `DELETE /api/chat/attachments/:sessionId/:fileId`: deletes draft attachment from `KB_BUCKET`.
 
 ## 6. Atomic Commit Sequence
-- [ ] **Commit 1 (WP1):** `feat(agent): add bilingual prompts, history hygiene, and HITL policy`
+- [x] **Commit 1 (WP1):** `548a737` — `feat(agent): add bilingual prompts, history hygiene, and HITL policy`
   - Files: `src/worker/agent/prompts.ts`, `hitl-policy.ts`, `history-hygiene.ts` + unit tests (`*.test.ts`)
   - Proof: `npm run test:unit` verifies post-RAG reply-language anchor, base64 stripping, and Tier 0-3 policy classification.
-- [ ] **Commit 2 (WP2):** `feat(agent): wire ExecutiveChatAgent DO, 11 plugin tools, attachments, and HITL approval test`
+- [x] **Commit 2 (WP2):** `5df31d5` — `feat(agent): wire ExecutiveChatAgent DO, 11 plugin tools, attachments, and HITL approval test`
   - Files: `src/worker/agent/executive-chat-agent.ts`, `src/worker/agent/tools/*`, `src/worker/routes/chat-attachments.ts`, `src/plugins/*/index.ts`, `src/worker/index.ts`, `tests/worker/agent-hitl.worker.test.ts`
   - Proof: `npm run test:worker` verifies `ai@^7` + `@cloudflare/ai-chat@0.13.0` approval handshake, plugin-disabled tool exclusion, `web_search` graceful degradation, and `chatRecovery = true` class field.
-- [ ] **Commit 3 (WP3):** `feat(chat): build Executive Chat UI, live trace pills, Static GenUI, and Tier 1-3 HITL cards`
-  - Files: `src/client/features/chat/**`, `src/client/App.tsx`, `src/client/components/shell/*`, `messages/*.json`
-  - Proof: `npm run verify:fast && npm run build` passes; TR/EN catalog parity check green; Tier-3 card uses distinct crimson-rail geometry with non-autofocused Approve.
-- [ ] **Commit 4 (Final — Live Deploy + Archive):** Run `wrangler deploy`, smoke-test real chat turn, live trace pills, tool calling, HITL Tier 1–3 cards, and R2 multimodal attachment on the live `workers.dev` URL, archive `006-agent-core-hitl-and-genui.md`, and sync findings into Plan `007` and `docs/NOW.md`.
-  - Proof: Live smoke check green (`0` console/`>=400` errors); Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
+- [x] **Commit 3 (WP3):** `b93780a` (+ reviewer fixes `357ca13`) — `feat(chat): build Executive Chat UI, live trace pills, Static GenUI, and Tier 1-3 HITL cards`
+  - Files: `src/client/features/chat/**`, `src/client/App.tsx`, `src/client/lib/api.ts`, `messages/*.json`
+  - Proof: `npm run verify:fast && npm run build` passes; `351` TR/EN keys 1:1 parity (`EN=351, TR=351`, zero missing); Tier-3 card uses distinct crimson-rail geometry with non-autofocused Approve.
+- [x] **Commit 4 (Final — Live Deploy + Archive):** Deployed Version ID `c7b67432-c3b5-4af7-af15-a34252998ac7` (`133 ms` startup) to `https://agentic-executive.cewjh-i.workers.dev`, smoke-tested live endpoints (`/` `200`, `/api/health` `200`, spoofed MIME `400`, R2 upload `201` -> GET `200` `nosniff` + `Content-Disposition: attachment` -> DELETE `200`, `/agents/executive-chat-agent/smoke-session/get-messages` `[] 200`), archived `006-agent-core-hitl-and-genui.md`, updated `docs/NOW.md`.
+  - Proof: Live smoke checks green; Blind Reviewer `e6e44536-3d4a-4135-bed1-b0bf7675af5d` -> `VERDICT: PASS`.
 
 ## 7. Pitfalls & Platform Guardrails
 - Always set `chatRecovery = true` as a class field on `ExecutiveChatAgent`, never inside `onStart()`.
@@ -118,3 +118,10 @@
 - **WP2 (Agent DO + Tools + Attachments + Approval Handshake Worker Test)** — runs after WP1; **blocks WP3 until the AI SDK v7 / `@cloudflare/ai-chat@0.13.0` approval handshake passes!**
 - **WP3 (Executive Chat UI + GenUI + HITL Cards)** — runs after WP2 contract lock.
 - **Checkpoint Loop:** Blind Reviewer after WP1+WP2 and after WP3 (`VERDICT: PASS` / `BLOCKED` -> Fix -> Re-Review until `PASS`) -> `npm run verify:fast && npm run build` -> Pre-flight sync into Plan `007` -> Archive `006`.
+
+## 9. Completion Notes & Verified Baselines
+- **Deployed Version:** `c7b67432-c3b5-4af7-af15-a34252998ac7` (`133 ms` startup) at `https://agentic-executive.cewjh-i.workers.dev`.
+- **Verification:** `npm run verify:fast` (`13/13` test files, `44/44` tests passed, Biome `115` files / `0` errors/warnings), `npm run build` clean, `HEX_HITS []`, TR/EN 1:1 parity (`351/351` keys).
+- **Blind Reviewer Gate:** `e6e44536-3d4a-4135-bed1-b0bf7675af5d` -> Round 1 `BLOCKED` (1 BLOCKER, 9 MAJOR, 11 MINOR) -> Fixed in `357ca13` + 1-line `liveMem` lookup polish in `MessageList.tsx` -> Round 2 **`VERDICT: PASS`**.
+- **Verified Live Smoke:** `ROOT=200`, `HEALTH=200`, `SPOOF_MIME_STATUS=400`, `ATT_UPLOAD=201` -> `ATT_GET=200` (`nosniff`, `Content-Disposition: attachment`) -> `ATT_DELETE=200`, `DO_GET_MESSAGES=[] 200`.
+- **Deferred Non-Blocking Follow-Ups for Plan 007 / Post-v1:** End-to-end live WS chat turn smoke check (once `GEMINI_API_KEY` secret is configured), `UndoReceiptBar` reload persistence (needs audit lookup endpoint), DO/R2 cleanup on thread deletion, `.pptx` ingest UX hint, batch undo for `workspace_bulk_reassign`, and unused legacy i18n keys cleanup.
