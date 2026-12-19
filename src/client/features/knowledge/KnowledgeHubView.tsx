@@ -16,7 +16,7 @@ export interface KnowledgeHubViewProps {
 	onUploadDocument: (file: File) => Promise<void>;
 	onIngestComplete: (workflowId: string) => void;
 	onDeleteDocument: (doc: KbDocument) => Promise<void>;
-	onAddMemory: (payload: { kind: KbMemoryKind; content: string }) => Promise<void>;
+	onAddMemory: (payload: { kind: KbMemoryKind; content: string }) => Promise<boolean>;
 	onResolveConflict: (
 		id: string,
 		resolution: "replace_old" | "keep_both" | "cancel",

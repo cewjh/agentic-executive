@@ -24,7 +24,7 @@ import {
 	normalizeMemoryContent,
 	sha256Hex,
 } from "./conflicts";
-import { type EmbeddingRunner, embedMemoryText } from "./embeddings";
+import { type EmbeddingRunner, embedDocumentChunks, embedMemoryText } from "./embeddings";
 import type { VectorQueryRunner } from "./retrieval";
 
 export class KbServiceError extends Error {
@@ -348,44 +348,18 @@ export async function createDocumentUpload(
 	const r2Key = `kb/${documentId}/${safeName}`;
 	const workflowId = `kb-ingest-${documentId}`;
 
-	// Supersession check if adding a new version to an existing doc_family_id
+	// Determine versionOrdinal only; old active versions stay live until finalize-document succeeds
 	let versionOrdinal = 1;
-	const supersededChunkIds: string[] = [];
 	if (input.docFamilyId?.trim()) {
 		const prevDocs = await deps.db
 			.prepare(
-				"SELECT id, version_ordinal FROM kb_documents WHERE doc_family_id = ? AND status = 'active' LIMIT 20",
+				"SELECT version_ordinal FROM kb_documents WHERE doc_family_id = ? AND status = 'active' LIMIT 20",
 			)
 			.bind(docFamilyId)
-			.all<{ id: string; version_ordinal: number }>();
+			.all<{ version_ordinal: number }>();
 
 		if (prevDocs.results.length > 0) {
 			versionOrdinal = Math.max(...prevDocs.results.map((d) => d.version_ordinal)) + 1;
-			const stmts: D1PreparedStatement[] = [];
-			for (const prevDoc of prevDocs.results) {
-				const oldChunks = await deps.db
-					.prepare("SELECT id FROM kb_document_chunks WHERE document_id = ? LIMIT 1000")
-					.bind(prevDoc.id)
-					.all<{ id: string }>();
-				for (const ch of oldChunks.results) {
-					supersededChunkIds.push(ch.id);
-					stmts.push(
-						deps.db.prepare("DELETE FROM kb_document_chunks_fts WHERE chunk_id = ?").bind(ch.id),
-					);
-				}
-				stmts.push(
-					deps.db
-						.prepare("UPDATE kb_document_chunks SET status = 'superseded' WHERE document_id = ?")
-						.bind(prevDoc.id),
-				);
-				stmts.push(
-					deps.db
-						.prepare("UPDATE kb_documents SET status = 'superseded', updated_at = ? WHERE id = ?")
-						.bind(ts, prevDoc.id),
-				);
-			}
-			await deps.db.batch(stmts);
-			await deleteByIdsBatched(deps.docsIndex, supersededChunkIds);
 		}
 	}
 
@@ -812,9 +786,10 @@ export async function resolveMemoryConflict(
 	const stmts: D1PreparedStatement[] = [
 		deps.db
 			.prepare(
-				"UPDATE kb_memories SET status = 'active', supersedes_id = ?, conflict_with_id = NULL, updated_at = ? WHERE id = ?",
+				"UPDATE kb_memories SET status = 'active', supersedes_id = ?, conflict_with_id = NULL, updated_at = ? WHERE id = ? AND status = 'pending_conflict'",
 			)
 			.bind(resolution === "replace_old" ? oldId : null, ts, id),
+		deps.db.prepare("DELETE FROM kb_memories_fts WHERE memory_id = ?").bind(id),
 		deps.db
 			.prepare("INSERT INTO kb_memories_fts (memory_id, content) VALUES (?, ?)")
 			.bind(id, pending.content),
@@ -932,7 +907,7 @@ export async function undoKbAuditAction(
 
 		const chunksRes = await deps.db
 			.prepare(
-				"SELECT id, content, heading FROM kb_document_chunks WHERE document_id = ? ORDER BY chunk_index ASC LIMIT 500",
+				"SELECT id, content, heading FROM kb_document_chunks WHERE document_id = ? ORDER BY chunk_index ASC LIMIT 1000",
 			)
 			.bind(audit.entity_id)
 			.all<{ id: string; content: string; heading: string | null }>();
@@ -966,35 +941,18 @@ export async function undoKbAuditAction(
 			throw new KbServiceError(409, "already_undone");
 		}
 
-		// Re-embed and re-upsert restored chunks
+		// Re-embed and re-upsert restored chunks via locked embeddinggemma-2 helper (Invariant #1)
 		if (chunksRes.results.length > 0) {
-			const texts = chunksRes.results.map(
-				(ch) => `title: ${docRow.title.trim() || "none"} | text: ${ch.content}`,
+			const embeddings = await embedDocumentChunks(
+				deps.ai,
+				docRow.title,
+				chunksRes.results.map((ch) => ch.content),
 			);
-			const vectors: Array<{ id: string; values: number[] }> = [];
-			for (let i = 0; i < texts.length; i += 30) {
-				const slice = texts.slice(i, i + 30);
-				const raw = await deps.ai.run("@cf/google/embeddinggemma-2", { input: slice });
-				const data =
-					raw && typeof raw === "object" && "data" in raw
-						? ((raw as { data: unknown[] }).data ?? [])
-						: [];
-				for (let j = 0; j < slice.length; j += 1) {
-					const item = data[j];
-					const emb = Array.isArray(item)
-						? (item as number[])
-						: item && typeof item === "object" && "embedding" in item
-							? (item as { embedding: number[] }).embedding
-							: null;
-					const ch = chunksRes.results[i + j];
-					if (ch && emb) {
-						vectors.push({ id: ch.id, values: emb });
-					}
-				}
-			}
-			if (vectors.length > 0) {
-				await deps.docsIndex.upsert(vectors);
-			}
+			const vectors = chunksRes.results.map((ch, idx) => ({
+				id: ch.id,
+				values: embeddings[idx] ?? [],
+			}));
+			await deps.docsIndex.upsert(vectors);
 		}
 
 		return {

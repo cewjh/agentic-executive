@@ -124,8 +124,8 @@ export async function hybridSearchKnowledge(
 		memFtsRes.results.map((r) => r.memory_id),
 	]);
 
-	const docIds = fusedDocs.slice(0, fetchDocs).map((d) => d.id);
-	const memIds = fusedMems.slice(0, fetchMemories).map((m) => m.id);
+	const docIds = fusedDocs.map((d) => d.id);
+	const memIds = fusedMems.map((m) => m.id);
 
 	const [docRows, memRows] = await Promise.all([
 		docIds.length > 0

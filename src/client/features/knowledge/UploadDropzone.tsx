@@ -75,6 +75,7 @@ export function UploadDropzone({ onUpload }: UploadDropzoneProps) {
 				id={inputId}
 				ref={inputRef}
 				type="file"
+				aria-label={m.kb_upload_button()}
 				className="sr-only"
 				onChange={(e) => void handleFile(e.target.files?.[0])}
 				disabled={uploading}

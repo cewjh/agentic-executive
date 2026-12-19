@@ -7,7 +7,7 @@ import { ConflictCard } from "./ConflictCard";
 
 export interface MemoriesTabProps {
 	memories: readonly KbMemory[];
-	onAdd: (payload: { kind: KbMemoryKind; content: string }) => Promise<void>;
+	onAdd: (payload: { kind: KbMemoryKind; content: string }) => Promise<boolean>;
 	onResolveConflict: (
 		id: string,
 		resolution: "replace_old" | "keep_both" | "cancel",
@@ -65,8 +65,10 @@ export function MemoriesTab({
 		if (!content.trim()) return;
 		setSaving(true);
 		try {
-			await onAdd({ kind, content: content.trim() });
-			setContent("");
+			const ok = await onAdd({ kind, content: content.trim() });
+			if (ok) {
+				setContent("");
+			}
 		} finally {
 			setSaving(false);
 		}

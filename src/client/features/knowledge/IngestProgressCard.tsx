@@ -41,8 +41,11 @@ export function IngestProgressCard({ workflowId, filename, onComplete }: IngestP
 	useEffect(() => {
 		const url = `/api/kb/ingest/${encodeURIComponent(workflowId)}/events`;
 		const source = new EventSource(url);
+		let errorCount = 0;
+		let closed = false;
 
 		const handleEvent = (ev: MessageEvent) => {
+			errorCount = 0;
 			try {
 				const data = JSON.parse(String(ev.data)) as KbIngestEvent;
 				if (data.step && data.type === "step_started") {
@@ -53,14 +56,18 @@ export function IngestProgressCard({ workflowId, filename, onComplete }: IngestP
 						next.add(data.step as string);
 						return next;
 					});
+				} else if (data.type === "step_errored") {
+					if (data.step) setActiveStep(data.step);
 				} else if (data.type === "workflow_completed") {
 					setCompletedSteps(new Set(STEPS));
 					setTerminal("done");
+					closed = true;
 					source.close();
 					onCompleteRef.current();
 				} else if (data.type === "workflow_errored" || data.type === "workflow_terminated") {
 					setTerminal("error");
 					setErrorCode(data.errorCode ?? "KB_INGEST_FAILED");
+					closed = true;
 					source.close();
 					onCompleteRef.current();
 				}
@@ -80,10 +87,19 @@ export function IngestProgressCard({ workflowId, filename, onComplete }: IngestP
 			source.addEventListener(type, handleEvent);
 		}
 		source.onerror = () => {
-			source.close();
+			if (closed) return;
+			errorCount += 1;
+			if (errorCount >= 3) {
+				closed = true;
+				source.close();
+				setTerminal("error");
+				setErrorCode("KB_STREAM_UNAVAILABLE");
+				onCompleteRef.current();
+			}
 		};
 
 		return () => {
+			closed = true;
 			source.close();
 		};
 	}, [workflowId]);

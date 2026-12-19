@@ -1,4 +1,4 @@
-import { generateText } from "ai";
+import { streamText } from "ai";
 import { z } from "zod";
 import type { KbMemoryKind } from "../../shared/types";
 import type { AppEnv } from "../env";
@@ -60,15 +60,16 @@ export function createLlmMemoryReconciler(
 			.join("\n");
 
 		try {
-			const result = await generateText({
+			const result = streamText({
 				model,
 				temperature: 0,
-				maxOutputTokens: 256,
+				maxOutputTokens: 2048,
 				system:
 					'You reconcile a new executive memory against existing active memories. Reply ONLY with compact JSON: {"outcome":"NOOP|ADD|SUPERSEDE|CONFLICT","targetId":string|null,"reason":string}. Use NOOP if already stated, ADD if unrelated/compatible, SUPERSEDE only if unambiguously replacing an older fact with explicit update wording, and CONFLICT if contradictory or ambiguous (never guess overwrite).',
 				prompt: `New memory (kind: ${newKind}): ${JSON.stringify(newContent)}\n\nExisting candidates:\n${candidateList}`,
 			});
-			const jsonText = result.text
+			const fullText = await result.text;
+			const jsonText = fullText
 				.trim()
 				.replace(/^```(?:json)?\s*/i, "")
 				.replace(/\s*```$/, "");
@@ -80,20 +81,31 @@ export function createLlmMemoryReconciler(
 					reason: "reconciler_parse_fallback",
 				};
 			}
-			const validTarget =
+			const exactTarget =
 				parsed.data.targetId && candidates.some((c) => c.id === parsed.data.targetId)
 					? parsed.data.targetId
-					: (candidates[0]?.id ?? null);
-			if (parsed.data.outcome === "ADD" || parsed.data.outcome === "NOOP") {
+					: null;
+			if (parsed.data.outcome === "ADD") {
+				return { outcome: "ADD", targetId: null, reason: parsed.data.reason };
+			}
+			if (parsed.data.outcome === "NOOP") {
 				return {
-					outcome: parsed.data.outcome,
-					targetId: parsed.data.outcome === "NOOP" ? validTarget : null,
-					reason: parsed.data.reason,
+					outcome: exactTarget ? "NOOP" : "CONFLICT",
+					targetId: exactTarget ?? candidates[0]?.id ?? null,
+					reason: exactTarget ? parsed.data.reason : "invalid_noop_target",
+				};
+			}
+			if (parsed.data.outcome === "SUPERSEDE" && !exactTarget) {
+				// Never silently guess overwrite target (Invariant #3)
+				return {
+					outcome: "CONFLICT",
+					targetId: candidates[0]?.id ?? null,
+					reason: "invalid_supersede_target",
 				};
 			}
 			return {
 				outcome: parsed.data.outcome,
-				targetId: validTarget,
+				targetId: exactTarget ?? candidates[0]?.id ?? null,
 				reason: parsed.data.reason,
 			};
 		} catch {

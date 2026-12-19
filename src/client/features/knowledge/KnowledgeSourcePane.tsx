@@ -26,6 +26,7 @@ export function KnowledgeSourcePane({
 		chunks: KbDocumentChunk[];
 	} | null>(null);
 	const [loading, setLoading] = useState(false);
+	const [docError, setDocError] = useState(false);
 
 	const memory =
 		target?.kind === "kb-memory" ? memories.find((x) => x.id === target.memoryId) : null;
@@ -36,16 +37,21 @@ export function KnowledgeSourcePane({
 	useEffect(() => {
 		if (target?.kind !== "kb-doc") {
 			setDocDetail(null);
+			setDocError(false);
 			return;
 		}
 		let cancelled = false;
 		setLoading(true);
+		setDocError(false);
 		fetchKbDocumentDetail(target.documentId)
 			.then((res) => {
 				if (!cancelled) setDocDetail(res);
 			})
 			.catch(() => {
-				if (!cancelled) setDocDetail(null);
+				if (!cancelled) {
+					setDocDetail(null);
+					setDocError(true);
+				}
 			})
 			.finally(() => {
 				if (!cancelled) setLoading(false);
@@ -67,6 +73,13 @@ export function KnowledgeSourcePane({
 			return (
 				<p className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
 					{m.common_loading()}
+				</p>
+			);
+		}
+		if (docError) {
+			return (
+				<p role="alert" className="text-[13px]" style={{ color: "var(--status-danger)" }}>
+					{m.kb_error_generic()}
 				</p>
 			);
 		}

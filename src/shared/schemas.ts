@@ -107,7 +107,8 @@ export const KbMemorySchema = z.object({
 
 export const KbUploadResponseSchema = z.object({
 	document: KbDocumentSchema,
-	workflowId: z.string().min(1),
+	workflowId: z.string(),
+	duplicate: z.boolean().optional(),
 });
 
 export const KbIngestEventSchema = z.object({

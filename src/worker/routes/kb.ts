@@ -25,6 +25,7 @@ import {
 	saveMemory,
 	undoKbAuditAction,
 	updateMemory,
+	validateUploadFile,
 } from "../kb/service";
 
 export const kbRoutes = new Hono<{ Bindings: Env }>();
@@ -83,6 +84,7 @@ kbRoutes.post("/documents", async (c) => {
 	const docFamilyRaw = form.get("docFamilyId");
 	const locale = readLocaleCookie(c.req.header("cookie"));
 	try {
+		validateUploadFile(file.name, file.size);
 		const bytes = await file.arrayBuffer();
 		const result = await createDocumentUpload(createKbServiceDeps(c.env), {
 			filename: file.name,
@@ -113,9 +115,11 @@ kbRoutes.get("/documents/:id/file", async (c) => {
 	}
 	const headers = new Headers();
 	found.object.writeHttpMetadata(headers);
+	headers.set("X-Content-Type-Options", "nosniff");
+	const asciiFallback = found.document.filename.replace(/[^\x20-\x7E]+/g, "_").replace(/"/g, "");
 	headers.set(
 		"Content-Disposition",
-		`attachment; filename="${encodeURIComponent(found.document.filename)}"`,
+		`attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(found.document.filename)}`,
 	);
 	return new Response(found.object.body, { headers });
 });
@@ -139,7 +143,9 @@ kbRoutes.get("/ingest/:workflowId/events", async (c) => {
 	return streamSSE(c, async (stream) => {
 		let subscription: WorkflowInstanceSubscription | null = null;
 		let disposed = false;
+		let aborted = false;
 		const dispose = () => {
+			aborted = true;
 			if (disposed || !subscription) return;
 			disposed = true;
 			try {
@@ -153,6 +159,7 @@ kbRoutes.get("/ingest/:workflowId/events", async (c) => {
 
 		try {
 			const instance = await c.env.KB_INGEST_WORKFLOW.get(workflowId);
+			if (aborted) return;
 			subscription = await instance.subscribe({
 				cursor,
 				filter: [
@@ -164,10 +171,14 @@ kbRoutes.get("/ingest/:workflowId/events", async (c) => {
 					"workflow_terminated",
 				],
 			});
+			if (aborted) {
+				dispose();
+				return;
+			}
 
-			while (true) {
+			while (!aborted) {
 				const next = await subscription.next();
-				if (next.done) break;
+				if (next.done || aborted) break;
 				const ev = next.value;
 				const step = "stepName" in ev ? mapStepName(ev.stepName) : undefined;
 				const payload: KbIngestEvent = {
@@ -175,7 +186,7 @@ kbRoutes.get("/ingest/:workflowId/events", async (c) => {
 					step,
 					eventId: ev.eventId,
 					errorCode:
-						ev.type === "workflow_errored" ? ev.error.name || "KB_INGEST_FAILED" : undefined,
+						ev.type === "workflow_errored" ? ev.error?.name || "KB_INGEST_FAILED" : undefined,
 				};
 				await stream.writeSSE({
 					id: String(ev.eventId),

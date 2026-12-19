@@ -77,11 +77,11 @@ export function DocumentsTab({
 									color: "var(--ink-muted)",
 								}}
 							>
-								<th className="px-3.5 py-2.5 font-medium">{m.task_title_label()}</th>
-								<th className="px-3.5 py-2.5 font-medium">{m.task_status_label()}</th>
-								<th className="px-3.5 py-2.5 font-medium">{m.kb_tab_documents()}</th>
-								<th className="px-3.5 py-2.5 font-medium">{m.task_due_input_label()}</th>
-								<th className="px-3.5 py-2.5 text-right font-medium">{m.common_edit()}</th>
+								<th className="px-3.5 py-2.5 font-medium">{m.kb_doc_col_title()}</th>
+								<th className="px-3.5 py-2.5 font-medium">{m.kb_doc_col_status()}</th>
+								<th className="px-3.5 py-2.5 font-medium">{m.kb_doc_col_chunks()}</th>
+								<th className="px-3.5 py-2.5 font-medium">{m.kb_doc_col_updated()}</th>
+								<th className="px-3.5 py-2.5 text-right font-medium">{m.kb_doc_col_actions()}</th>
 							</tr>
 						</thead>
 						<tbody>

@@ -30,7 +30,7 @@ export function resolveModelRouteConfig(
 	opts: ModelRouteOptions = {},
 ): ModelRouteDecision {
 	const privacyMode: PrivacyMode = opts.privacyMode ?? "standard";
-	const gatewayId = opts.gatewayId ?? env.AI_GATEWAY_ID ?? DEFAULT_AI_GATEWAY_ID;
+	const gatewayId = opts.gatewayId?.trim() || env.AI_GATEWAY_ID?.trim() || DEFAULT_AI_GATEWAY_ID;
 	const hasGeminiKey = Boolean(env.GEMINI_API_KEY?.trim());
 
 	if (privacyMode === "zdr") {

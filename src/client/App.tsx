@@ -243,10 +243,15 @@ export function App() {
 	};
 
 	const handleIngestComplete = async (workflowId: string) => {
-		await refreshKb();
-		window.setTimeout(() => {
-			setActiveIngests((prev) => prev.filter((item) => item.workflowId !== workflowId));
-		}, 4000);
+		try {
+			await refreshKb();
+		} catch {
+			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		} finally {
+			window.setTimeout(() => {
+				setActiveIngests((prev) => prev.filter((item) => item.workflowId !== workflowId));
+			}, 4000);
+		}
 	};
 
 	const handleDeleteKbDocument = async (doc: KbDocument) => {
@@ -264,7 +269,10 @@ export function App() {
 		}
 	};
 
-	const handleAddKbMemory = async (payload: { kind: KbMemoryKind; content: string }) => {
+	const handleAddKbMemory = async (payload: {
+		kind: KbMemoryKind;
+		content: string;
+	}): Promise<boolean> => {
 		try {
 			const res = await createKbMemory({ ...payload, source: "inspector" });
 			await refreshKb();
@@ -275,8 +283,10 @@ export function App() {
 			} else {
 				pushToast({ message: m.kb_mem_saved_toast(), tone: "safe" });
 			}
+			return true;
 		} catch {
 			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+			return false;
 		}
 	};
 

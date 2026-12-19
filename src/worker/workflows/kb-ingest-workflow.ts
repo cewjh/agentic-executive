@@ -2,7 +2,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import type { AppEnv } from "../env";
 import { chunkMarkdown } from "../kb/chunker";
 import { embedDocumentChunks } from "../kb/embeddings";
-import { isPlainTextExtension } from "../kb/service";
+import { deleteByIdsBatched, isPlainTextExtension } from "../kb/service";
 
 export interface KbIngestPayload {
 	documentId: string;
@@ -18,10 +18,8 @@ const EMBED_BATCH_SIZE = 30;
 /**
  * Durable KnowledgeIngestWorkflow (Plan 005 §5.2):
  * Each step resets the Workers Free 10ms CPU budget.
- * - extract-markdown: R2 read -> UTF-8 decode (.md/.txt) or env.AI.toMarkdown()
- * - chunk-content: O(n) heading-aware chunker (300-600 tokens)
- * - embed-and-upsert-batch-${b}: embeddinggemma-2 (768d) -> Vectorize + D1 + FTS5 batch
- * - finalize-document: mark kb_documents.status = 'active' and chunk_count
+ * - Guards against in-flight delete/supersede race by checking status === 'indexing'
+ * - Supersedes older active versions of the same doc_family_id ONLY inside finalize-document
  */
 export class KnowledgeIngestWorkflow extends WorkflowEntrypoint<AppEnv, KbIngestPayload> {
 	override async run(event: WorkflowEvent<KbIngestPayload>, step: WorkflowStep) {
@@ -56,10 +54,21 @@ export class KnowledgeIngestWorkflow extends WorkflowEntrypoint<AppEnv, KbIngest
 			});
 
 			let totalChunks = 0;
+			const writtenChunkIds: string[] = [];
+
 			for (let b = 0; b < chunks.length; b += EMBED_BATCH_SIZE) {
 				const batchIndex = Math.floor(b / EMBED_BATCH_SIZE);
 				const slice = chunks.slice(b, b + EMBED_BATCH_SIZE);
 				const inserted = await step.do(`embed-and-upsert-batch-${batchIndex}`, async () => {
+					const statusRow = await this.env.DB.prepare(
+						"SELECT status FROM kb_documents WHERE id = ?",
+					)
+						.bind(documentId)
+						.first<{ status: string }>();
+					if (statusRow?.status !== "indexing") {
+						return 0;
+					}
+
 					const vectors = await embedDocumentChunks(
 						this.env.AI,
 						title,
@@ -93,26 +102,102 @@ export class KnowledgeIngestWorkflow extends WorkflowEntrypoint<AppEnv, KbIngest
 					await this.env.DB.batch(stmts);
 					return slice.length;
 				});
+				if (inserted === 0) {
+					if (writtenChunkIds.length > 0) {
+						await deleteByIdsBatched(this.env.KB_DOCS_INDEX, writtenChunkIds);
+					}
+					return { documentId, status: "cancelled", chunkCount: 0 };
+				}
+				for (const c of slice) {
+					writtenChunkIds.push(`${documentId}:${c.chunkIndex}`);
+				}
 				totalChunks += inserted;
 			}
 
-			await step.do("finalize-document", async () => {
+			const finalized = await step.do("finalize-document", async () => {
 				const ts = new Date().toISOString();
-				await this.env.DB.prepare(
-					"UPDATE kb_documents SET status = 'active', chunk_count = ?, error_code = NULL, updated_at = ? WHERE id = ?",
+				const res = await this.env.DB.prepare(
+					"UPDATE kb_documents SET status = 'active', chunk_count = ?, error_code = NULL, updated_at = ? WHERE id = ? AND status = 'indexing'",
 				)
 					.bind(totalChunks, ts, documentId)
 					.run();
+
+				if (res.meta.changes === 0) {
+					// Deleted or superseded while indexing -> clean up newly written vectors/chunks
+					const cleanupStmts: D1PreparedStatement[] = [
+						this.env.DB.prepare(
+							"UPDATE kb_document_chunks SET status = 'deleted' WHERE document_id = ?",
+						).bind(documentId),
+					];
+					for (const cid of writtenChunkIds) {
+						cleanupStmts.push(
+							this.env.DB.prepare("DELETE FROM kb_document_chunks_fts WHERE chunk_id = ?").bind(
+								cid,
+							),
+						);
+					}
+					await this.env.DB.batch(cleanupStmts);
+					await deleteByIdsBatched(this.env.KB_DOCS_INDEX, writtenChunkIds);
+					return false;
+				}
+
+				// Supersede older active versions of the same doc_family_id ONLY after new version succeeds
+				const currentDoc = await this.env.DB.prepare(
+					"SELECT doc_family_id FROM kb_documents WHERE id = ?",
+				)
+					.bind(documentId)
+					.first<{ doc_family_id: string }>();
+				if (currentDoc) {
+					const older = await this.env.DB.prepare(
+						"SELECT id FROM kb_documents WHERE doc_family_id = ? AND id != ? AND status = 'active' LIMIT 20",
+					)
+						.bind(currentDoc.doc_family_id, documentId)
+						.all<{ id: string }>();
+					if (older.results.length > 0) {
+						const oldChunkIds: string[] = [];
+						const stmts: D1PreparedStatement[] = [];
+						for (const oldDoc of older.results) {
+							const oldChunks = await this.env.DB.prepare(
+								"SELECT id FROM kb_document_chunks WHERE document_id = ? LIMIT 1000",
+							)
+								.bind(oldDoc.id)
+								.all<{ id: string }>();
+							for (const ch of oldChunks.results) {
+								oldChunkIds.push(ch.id);
+								stmts.push(
+									this.env.DB.prepare("DELETE FROM kb_document_chunks_fts WHERE chunk_id = ?").bind(
+										ch.id,
+									),
+								);
+							}
+							stmts.push(
+								this.env.DB.prepare(
+									"UPDATE kb_document_chunks SET status = 'superseded' WHERE document_id = ?",
+								).bind(oldDoc.id),
+								this.env.DB.prepare(
+									"UPDATE kb_documents SET status = 'superseded', updated_at = ? WHERE id = ?",
+								).bind(ts, oldDoc.id),
+							);
+						}
+						await this.env.DB.batch(stmts);
+						await deleteByIdsBatched(this.env.KB_DOCS_INDEX, oldChunkIds);
+					}
+				}
+				return true;
 			});
 
-			return { documentId, status: "active", chunkCount: totalChunks };
+			return {
+				documentId,
+				status: finalized ? "active" : "cancelled",
+				chunkCount: finalized ? totalChunks : 0,
+			};
 		} catch (err) {
 			const errorCode =
 				err instanceof Error && err.message.startsWith("KB_") ? err.message : "KB_INGEST_FAILED";
 			await step.do("mark-failed", async () => {
 				const ts = new Date().toISOString();
 				await this.env.DB.prepare(
-					"UPDATE kb_documents SET status = 'failed', error_code = ?, updated_at = ? WHERE id = ?",
+					"UPDATE kb_documents SET status = 'failed', error_code = ?, updated_at = ? WHERE id = ? AND status = 'indexing'",
 				)
 					.bind(errorCode, ts, documentId)
 					.run();
