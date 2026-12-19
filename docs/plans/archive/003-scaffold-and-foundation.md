@@ -156,22 +156,22 @@
 - 4–6 realistic team members (including `Deniz` at `115%` capacity with 2 overdue P0 tasks, `Elif` at `62%`, `Mert` at `55%`, `Selin` at `78%`), 12–16 tasks spanning `backlog | todo | in_progress | in_review | done` using **relative offsets from `todayISO`** (`-2d`, `-1d`, `+1d`, `+3d`, `+7d`), 3 enabled `installed_plugins`, and initial seed metadata for Knowledge Hub (real vector indexing triggered in Plan `005`).
 
 ## 6. Atomic Commit Sequence
-- [ ] **Commit 1:** `chore(scaffold): initialize package.json, Vite, Wrangler, Paraglide, and Vitest 4 config`
+- [x] **Commit 1:** `chore(scaffold): initialize package.json, Vite, Wrangler, Paraglide, and Vitest 4 config`
   - Files: `package.json`, `package-lock.json`, `tsconfig*.json`, `biome.json`, `wrangler.jsonc`, `vite.config.ts`, `vitest.config.ts`, `index.html`, `.dev.vars.example`, `.env.example`, `project.inlang/settings.json`, `messages/en.json`, `messages/tr.json`, `scripts/setup-hooks.mjs`
   - Proof: `npm install` clean, `npm ls zod` shows single major Zod v4, `npm run lint` passes.
-- [ ] **Commit 2:** `feat(shared): add Zod v4 schemas, deterministic workload/overdue math, and Intl helpers`
+- [x] **Commit 2:** `feat(shared): add Zod v4 schemas, deterministic workload/overdue math, and Intl helpers`
   - Files: `src/shared/**`
   - Proof: `npm run test:unit` passes (edge cases: `capacity = 0`, missing `estimatedHours`, UTC midnight, Turkish `i`/`İ`/`ı`/`I` casing, `"5 görev"` pluralization).
-- [ ] **Commit 3:** `feat(db): add D1 initial schema with FTS5 indexes and relative-date demo seed`
+- [x] **Commit 3:** `feat(db): add D1 initial schema with FTS5 indexes and relative-date demo seed`
   - Files: `migrations/0001_initial_schema.sql`, `migrations/seed.sql`, `src/worker/db/seed.ts`, `src/worker/db/queries.ts`
   - Proof: `npm run db:migrate:local` succeeds cleanly; idempotent seed check via `tests/worker/health-and-db.worker.test.ts`.
-- [ ] **Commit 4:** `feat(worker): add Hono health endpoint, agent/workflow stubs, and minimal React SPA`
+- [x] **Commit 4:** `feat(worker): add Hono health endpoint, agent/workflow stubs, and minimal React SPA`
   - Files: `src/worker/env.ts`, `src/worker/index.ts`, `src/worker/agent/executive-chat-agent.ts`, `src/worker/workflows/kb-ingest-workflow.ts`, `src/client/main.tsx`, `src/client/App.tsx`, `src/client/index.css`, `tests/worker/health-and-db.worker.test.ts`
   - Proof: `npm run verify:fast && npm run build` passes; `/api/health` returns `{ ok: true, env, db: true }`.
-- [ ] **Commit 5:** `ci(github): add Tier-1 verify and main deploy workflow plus update AGENTS.md commands`
+- [x] **Commit 5:** `ci(github): add Tier-1 verify and main deploy workflow plus update AGENTS.md commands`
   - Files: `.github/workflows/ci.yml`, `AGENTS.md`
   - Proof: Valid YAML syntax (PRs run `verify:fast && build`; `main`/manual runs expand-contract D1 migrate + `wrangler deploy`); `AGENTS.md` remains `< 150` lines; `npm run verify:fast` green.
-- [ ] **Commit 6 (Final — Provision CF + Initial Live Deploy + Archive):** Provision prod D1 (`agentic-executive-db`), Vectorize (`kb-docs`, `kb-memories`), R2 (`agentic-executive-kb`), and AI Gateway (`agentic-executive-gw`), patch real IDs into `wrangler.jsonc`, run `wrangler d1 migrations apply DB --remote` + seed `migrations/seed.sql`, run `wrangler deploy`, verify live `workers.dev` `/api/health` returns `200` with `0` console errors, archive `003-scaffold-and-foundation.md` to `docs/plans/archive/`, sync discovered IDs/versions/paths into Plans `004`–`007` and `docs/NOW.md`.
+- [x] **Commit 6 (Final — Provision CF + Initial Live Deploy + Archive):** Provision prod D1 (`agentic-executive-db`), Vectorize (`kb-docs`, `kb-memories`), R2 (`agentic-executive-kb`), and AI Gateway (`agentic-executive-gw`), patch real IDs into `wrangler.jsonc`, run `wrangler d1 migrations apply DB --remote` + seed `migrations/seed.sql`, run `wrangler deploy`, verify live `workers.dev` `/api/health` returns `200` with `0` console errors, archive `003-scaffold-and-foundation.md` to `docs/plans/archive/`, sync discovered IDs/versions/paths into Plans `004`–`007` and `docs/NOW.md`.
   - Proof: Live `GET /api/health` returns `{ ok: true, env: "production", db: true }`; Blind Reviewer `VERDICT: PASS`, `git status` clean, pushed to `origin/main`.
 
 ## 7. Pitfalls & Platform Guardrails
@@ -188,3 +188,26 @@
 - **WP2 (Parallel, disjoint files):** WP2A (`src/shared/**` + unit tests) || WP2B (`migrations/` + `src/worker/db/`).
 - **WP3 (Sequential integration):** Worker/Client minimal app + Worker integration test + `ci.yml` + `AGENTS.md` update.
 - **Checkpoint Loop:** WP -> Read-Only Blind Reviewer (`VERDICT: PASS` / `BLOCKED`) -> Fix Implementer -> Re-Review until `PASS` -> Run `npm run verify:fast && npm run build` -> Pre-flight sync into Plans `004`–`007` -> Archive `003`.
+
+## 9. Completion Notes & Verified Baselines (2026-12-19)
+- **Live URL:** `https://agentic-executive.cewjh-i.workers.dev` (Version ID `ed48eb6f-7fcb-4ee5-9f8f-d151728237e5`)
+  - `GET /api/health` -> HTTP `200`, `{"ok":true,"env":"production","db":true}`
+  - `GET /` -> HTTP `200`, contains `<title>Agentic Executive</title>`
+- **Provisioned Cloudflare Production Resources:**
+  - D1: `agentic-executive-db` (`0df7a914-d65d-4583-a8ba-a383d3679b0f`, region `EEUR`; `0001_initial_schema.sql` + `scripts/seed.sql` applied remotely)
+  - R2: `agentic-executive-kb`
+  - Vectorize v2: `kb-docs` and `kb-memories` (`768d`, `cosine`)
+  - AI Gateway: `agentic-executive-gw` (`authentication: true`, `cache_ttl: 0`, `collect_logs: true`, `rate_limiting_limit: 120`, sliding `60s`)
+- **Verified Installed Baseline Versions (sync into Plans `004`–`007` pre-flight):**
+  - `vitest@^5.1.2`, `@cloudflare/vitest-plugin@^1.13.0`, `@cloudflare/vite-plugin@^1.72.3` (`latest-1`), `@vitejs/plugin-react@^6.3.1`, `msw@^3.0.12`, `zod@^4.6.7`, `ai@^7.1.15`, `agents@0.37.1`, `@cloudflare/ai-chat@0.13.0`, `@inlang/paraglide-js@^3.5.1`, `@biomejs/biome@2.6.11`, `wrangler@^4.176.0`
+- **Intentional Verified Deviations:**
+  - `scripts/seed.sql` instead of `migrations/seed.sql` (`wrangler d1 migrations apply` picks up SQL files inside `migrations/`).
+  - `remoteBindings: false` in `vitest.config.ts` for offline fast tests.
+  - `project.inlang/cache/` added to `.gitignore` and untracked (`cff2c55`).
+  - `wrangler.jsonc` includes `observability` (`enabled: true`, `logs.enabled: true`, `traces.enabled: true`).
+  - `biome.json` uses recursive `**` boundary globs in all 3 `noRestrictedImports` overrides.
+  - `package.json` test scripts omit `--passWithNoTests`; `src/worker/env.ts` derives `AppEnv extends Omit<Env, "ENVIRONMENT" | "AI_GATEWAY_ID">`.
+  - Knowledge Hub seed metadata intentionally deferred to Plan `005` so no orphan `kb_documents`/`kb_memories` rows exist without real R2 objects.
+  - `AIChatAgent<Env>` + `GenerateTextOnFinishCallback<ToolSet>` used to match `@cloudflare/ai-chat@0.13.0` + AI SDK v7 types (`chatRecovery` enabled by default).
+  - Elif workload comment in `scripts/seed.sql` corrected to `63%` (`Math.round((25/40)*100)`).
+- **Blind Reviewer Gate:** `VERDICT: PASS` (0 `BLOCKER`, 0 `MAJOR`).

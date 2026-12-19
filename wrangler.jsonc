@@ -54,7 +54,7 @@
 		{
 			"binding": "DB",
 			"database_name": "agentic-executive-db",
-			"database_id": "00000000-0000-0000-0000-000000000000",
+			"database_id": "0df7a914-d65d-4583-a8ba-a383d3679b0f",
 			"migrations_dir": "migrations"
 		}
 	],
