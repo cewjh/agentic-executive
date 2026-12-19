@@ -1,0 +1,91 @@
+import { env, exports } from "cloudflare:workers";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
+import { computeMemberWorkload, getTodayUtcISO } from "../../src/shared/workload";
+import { seedDemoData } from "../../src/worker/db/seed";
+import type { AppEnv } from "../../src/worker/env";
+
+const typedEnv = env as unknown as AppEnv;
+
+async function execStatements(db: D1Database, sql: string) {
+	const cleaned = sql
+		.split("\n")
+		.filter((line) => !line.trimStart().startsWith("--"))
+		.join("\n");
+	const statements = cleaned
+		.split(";")
+		.map((s) => s.trim())
+		.filter((s) => s.length > 0);
+	for (const stmt of statements) {
+		await db.prepare(stmt).run();
+	}
+}
+
+describe("Worker health endpoint & D1 schema/seed", () => {
+	beforeAll(async () => {
+		await execStatements(typedEnv.DB, schemaSql);
+	});
+
+	beforeEach(async () => {
+		await typedEnv.DB.batch([
+			typedEnv.DB.prepare("DELETE FROM audit_actions"),
+			typedEnv.DB.prepare("DELETE FROM kb_memories_fts"),
+			typedEnv.DB.prepare("DELETE FROM kb_memories"),
+			typedEnv.DB.prepare("DELETE FROM kb_document_chunks_fts"),
+			typedEnv.DB.prepare("DELETE FROM kb_document_chunks"),
+			typedEnv.DB.prepare("DELETE FROM kb_documents"),
+			typedEnv.DB.prepare("DELETE FROM tasks"),
+			typedEnv.DB.prepare("DELETE FROM users"),
+			typedEnv.DB.prepare("DELETE FROM installed_plugins"),
+		]);
+	});
+
+	it("returns 200 ok from GET /api/health", async () => {
+		const res = await exports.default.fetch("http://localhost/api/health");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { ok: boolean; env: string; db: boolean };
+		expect(body.ok).toBe(true);
+		expect(body.db).toBe(true);
+		expect(typeof body.env).toBe("string");
+	});
+
+	it("seeds idempotently and yields exact Deniz 115% workload with 2 overdue P0 tasks", async () => {
+		const fixedNow = new Date("2026-12-19T12:00:00Z");
+		const todayISO = getTodayUtcISO(fixedNow);
+
+		await seedDemoData(typedEnv.DB, fixedNow);
+		await seedDemoData(typedEnv.DB, fixedNow);
+
+		const users = await typedEnv.DB.prepare(
+			"SELECT id, weekly_capacity_hours AS weeklyCapacityHours FROM users WHERE status = 'active'",
+		).all<{ id: string; weeklyCapacityHours: number }>();
+		expect(users.results).toHaveLength(4);
+
+		const plugins = await typedEnv.DB.prepare(
+			"SELECT COUNT(*) AS count FROM installed_plugins WHERE enabled = 1",
+		).first<{ count: number }>();
+		expect(plugins?.count).toBe(3);
+
+		const tasks = await typedEnv.DB.prepare(
+			`SELECT assignee_id AS assigneeId, status, priority,
+			        estimated_hours AS estimatedHours, due_date AS dueDate, record_state AS recordState
+			 FROM tasks WHERE record_state = 'active'`,
+		).all<{
+			assigneeId: string | null;
+			status: "backlog" | "todo" | "in_progress" | "in_review" | "done" | "cancelled";
+			priority: "p0" | "p1" | "p2" | "p3";
+			estimatedHours: number;
+			dueDate: string | null;
+			recordState: "active" | "deleted";
+		}>();
+
+		const deniz = users.results.find((u) => u.id === "u-deniz");
+		if (!deniz) {
+			throw new Error("Expected seeded user u-deniz");
+		}
+		const wl = computeMemberWorkload(deniz, tasks.results, todayISO);
+		expect(wl.workloadPct).toBe(115);
+		expect(wl.overdueP0Count).toBe(2);
+		expect(wl.band).toBe("critical");
+	});
+});
