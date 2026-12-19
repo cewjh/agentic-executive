@@ -3,6 +3,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { LangfuseClient, RegressionError } from "@langfuse/client";
 import { LangfuseSpanProcessor } from "@langfuse/otel";
 import { setLangfuseTracerProvider } from "@langfuse/tracing";
+import { trace } from "@opentelemetry/api";
 import { BasicTracerProvider } from "@opentelemetry/sdk-trace-base";
 import { generateText, type UIMessage } from "ai";
 import { createServer } from "vite";
@@ -419,6 +420,7 @@ async function main() {
 		});
 		const provider = new BasicTracerProvider({ spanProcessors: [processor] });
 		setLangfuseTracerProvider(provider);
+		trace.setGlobalTracerProvider(provider);
 		const client = new LangfuseClient({ publicKey: lfPub, secretKey: lfSec, baseUrl: lfBase });
 		const outcomeById = new Map(outcomes.map((o) => [o.id, o]));
 		try {
@@ -458,9 +460,12 @@ async function main() {
 			});
 			await client.flush();
 			await processor.forceFlush();
-			console.log(`Langfuse experiment uploaded to ${lfBase}`);
+			console.log(
+				`Langfuse experiment uploaded to ${lfBase}${experimentResult.experimentUrl ? ` (${experimentResult.experimentUrl})` : ""}`,
+			);
 		} finally {
 			await provider.shutdown();
+			trace.disable();
 		}
 	} else {
 		console.log("Langfuse experiment upload: SKIPPED (LANGFUSE keys not set)");
