@@ -48,6 +48,26 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		expect(Object.keys(all.tools)).toHaveLength(12);
 		expect(all.tools.workspace_bulk_update_tasks).toBeDefined();
 
+		// workspace_search returns deterministic server-computed summary counts
+		const searchTool = all.tools.workspace_search as unknown as {
+			execute: (input: Record<string, never>) => Promise<{
+				tasks: Array<{ status: string }>;
+				summary: {
+					totalTasks: number;
+					activeTasks: number;
+					byStatus: Record<string, number>;
+					byPriority: Record<string, number>;
+				};
+			}>;
+		};
+		const searchRes = await searchTool.execute({});
+		expect(searchRes.summary.totalTasks).toBe(searchRes.tasks.length);
+		const summedByStatus = Object.values(searchRes.summary.byStatus).reduce((a, b) => a + b, 0);
+		expect(summedByStatus).toBe(searchRes.summary.totalTasks);
+		expect(searchRes.summary.activeTasks).toBe(
+			searchRes.tasks.filter((t) => t.status !== "done" && t.status !== "cancelled").length,
+		);
+
 		// web_search degrades gracefully without API key
 		const webTool = all.tools.web_search as unknown as {
 			execute: (input: { query: string }) => Promise<{ unavailable: boolean; reasonCode: string }>;

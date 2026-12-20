@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Locale } from "../../../shared/constants";
 import { TaskPrioritySchema, TaskStatusSchema } from "../../../shared/schemas";
 import type { ReplyLanguageMode } from "../../../shared/types";
+import { computeTaskSummary } from "../../../shared/workload";
 import {
 	createTask,
 	createUser,
@@ -25,7 +26,7 @@ export function createWorkspaceTools(
 	return {
 		workspace_search: tool({
 			description:
-				"Search Workspace Hub tasks and active team members in one call. Returns human-readable task keys (e.g. ENG-42), overdue flags, and active members.",
+				"Search Workspace Hub tasks and active team members in one call. Returns human-readable task keys (e.g. ENG-42), overdue flags, active members, and deterministic summary counts (byStatus, byPriority, overdueCount, overdueP0Count, totalEstimatedHours) computed over all matching tasks.",
 			inputSchema: z.object({
 				q: z.string().max(200).optional(),
 				status: TaskStatusSchema.optional(),
@@ -35,7 +36,8 @@ export function createWorkspaceTools(
 			}),
 			execute: async (input) => {
 				const [tasks, users] = await Promise.all([listTasks(db, input), listUsers(db)]);
-				return { tasks: tasks.slice(0, 25), users, languageAnchor: anchor() };
+				const summary = computeTaskSummary(tasks);
+				return { tasks: tasks.slice(0, 25), users, summary, languageAnchor: anchor() };
 			},
 		}),
 

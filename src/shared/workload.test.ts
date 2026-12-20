@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { computeMemberWorkload, getDaysOverdue, getWorkloadBand, isTaskOverdue } from "./workload";
+import {
+	computeMemberWorkload,
+	computeTaskSummary,
+	getDaysOverdue,
+	getWorkloadBand,
+	isTaskOverdue,
+} from "./workload";
 
 describe("workload & overdue math", () => {
 	const today = "2026-12-19";
@@ -96,5 +102,76 @@ describe("workload & overdue math", () => {
 		expect(res.overdueP0Count).toBe(2);
 		expect(res.workloadPct).toBe(115);
 		expect(res.band).toBe("critical");
+	});
+
+	it("computes deterministic task summary across statuses, priorities, and overdue flags", () => {
+		const summary = computeTaskSummary(
+			[
+				{
+					assigneeId: "u-deniz",
+					status: "todo",
+					priority: "p0",
+					estimatedHours: 16,
+					dueDate: "2026-12-17",
+				},
+				{
+					assigneeId: "u-deniz",
+					status: "todo",
+					priority: "p1",
+					estimatedHours: 8,
+					dueDate: "2026-12-25",
+				},
+				{
+					assigneeId: "u-elif",
+					status: "in_progress",
+					priority: "p1",
+					estimatedHours: 12,
+					dueDate: "2026-12-23",
+				},
+				{
+					assigneeId: "u-selin",
+					status: "done",
+					priority: "p2",
+					estimatedHours: 6,
+					dueDate: "2026-12-15",
+				},
+				{
+					assigneeId: "u-mert",
+					status: "backlog",
+					priority: "p2",
+					estimatedHours: null,
+					dueDate: null,
+				},
+				{
+					assigneeId: "u-mert",
+					status: "todo",
+					priority: "p0",
+					estimatedHours: 10,
+					dueDate: "2026-12-10",
+					recordState: "deleted",
+				},
+			],
+			today,
+		);
+
+		expect(summary.totalTasks).toBe(5);
+		expect(summary.activeTasks).toBe(4);
+		expect(summary.overdueCount).toBe(1);
+		expect(summary.overdueP0Count).toBe(1);
+		expect(summary.totalEstimatedHours).toBe(40);
+		expect(summary.byStatus).toEqual({
+			backlog: 1,
+			todo: 2,
+			in_progress: 1,
+			in_review: 0,
+			done: 1,
+			cancelled: 0,
+		});
+		expect(summary.byPriority).toEqual({
+			p0: 1,
+			p1: 2,
+			p2: 2,
+			p3: 0,
+		});
 	});
 });

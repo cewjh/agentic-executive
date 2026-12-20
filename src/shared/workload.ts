@@ -1,5 +1,11 @@
 import { DEFAULT_TASK_ESTIMATED_HOURS } from "./constants";
-import type { MemberWorkload, TaskPriority, TaskStatus, WorkloadBand } from "./types";
+import type {
+	MemberWorkload,
+	TaskPriority,
+	TaskStatus,
+	WorkloadBand,
+	WorkspaceTaskSummary,
+} from "./types";
 
 const MS_PER_DAY = 86_400_000;
 
@@ -89,5 +95,59 @@ export function computeMemberWorkload(
 		overdueP0Count,
 		workloadPct,
 		band: getWorkloadBand(workloadPct),
+	};
+}
+
+export function computeTaskSummary(
+	tasks: readonly TaskWorkloadInput[],
+	todayISO: string = getTodayUtcISO(),
+): WorkspaceTaskSummary {
+	const byStatus: Record<TaskStatus, number> = {
+		backlog: 0,
+		todo: 0,
+		in_progress: 0,
+		in_review: 0,
+		done: 0,
+		cancelled: 0,
+	};
+	const byPriority: Record<TaskPriority, number> = {
+		p0: 0,
+		p1: 0,
+		p2: 0,
+		p3: 0,
+	};
+
+	let totalTasks = 0;
+	let activeTasks = 0;
+	let overdueCount = 0;
+	let overdueP0Count = 0;
+	let totalEstimatedHours = 0;
+
+	for (const task of tasks) {
+		if (task.recordState === "deleted") continue;
+		totalTasks += 1;
+		byStatus[task.status] += 1;
+		byPriority[task.priority] += 1;
+
+		if (!isActiveStatus(task.status)) continue;
+		activeTasks += 1;
+		totalEstimatedHours += task.estimatedHours ?? DEFAULT_TASK_ESTIMATED_HOURS;
+
+		if (isTaskOverdue(task, todayISO)) {
+			overdueCount += 1;
+			if (task.priority === "p0") {
+				overdueP0Count += 1;
+			}
+		}
+	}
+
+	return {
+		totalTasks,
+		activeTasks,
+		overdueCount,
+		overdueP0Count,
+		totalEstimatedHours,
+		byStatus,
+		byPriority,
 	};
 }

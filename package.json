@@ -31,6 +31,8 @@
 		"@ai-sdk/provider": "^4.0.43",
 		"@ai-sdk/react": "^4.0.211",
 		"@cloudflare/ai-chat": "0.13.0",
+		"@json-render/core": "0.24.0",
+		"@json-render/react": "0.24.0",
 		"@langfuse/client": "6.2.0",
 		"@langfuse/otel": "6.2.0",
 		"@langfuse/tracing": "6.2.0",

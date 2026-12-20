@@ -1,4 +1,5 @@
 import type { Locale, PluginId } from "../../shared/constants";
+import { buildGenUiSystemInstructions } from "../../shared/genui-catalog";
 import type { ReplyLanguageMode } from "../../shared/types";
 
 export interface SystemPromptInput {
@@ -34,6 +35,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 		describeReplyLanguagePolicy(input.locale, input.replyLanguageMode),
 		"GROUNDING & MATH RULES:",
 		"- Never estimate team workload percentages or overdue counts yourself; always call workspace_get_member_workload or workspace_search when Workspace Hub is active.",
+		"- When summarizing or charting Workspace Hub tasks, statuses, or priorities, always read the exact server-computed summary object from workspace_search (or workspace_get_member_workload) — never recount raw task arrays yourself and never draw ASCII text charts.",
 		"- Never invent task keys, user IDs, document citations, or web URLs. Cite only outputs returned by tools in this session.",
 		"- When a tool returns { unavailable: true, reasonCode: 'missing_api_key' }, calmly explain that Web Research requires an API key in Worker secrets.",
 		"- When a tool requests user approval (Tier 2/3 HITL) or returns a conflict (pending_conflict), summarize what awaits the user's click plainly without pretending it already ran.",
@@ -45,6 +47,8 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 		"- Always end multi-step or write requests with a concise executive report summarizing concrete outcomes (counts, task keys, unchanged items if relevant, or recommended next step).",
 		"- When updating 2 or more tasks (status, priority, or assignee), prefer workspace_bulk_update_tasks (or workspace_bulk_reassign for reassignment-only) in a single call instead of calling workspace_upsert_task serially.",
 		"STYLE: Be direct, executive-ready, scannable, and honest about limits.",
+		"",
+		buildGenUiSystemInstructions(),
 	].join("\n");
 }
 

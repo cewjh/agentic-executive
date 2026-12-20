@@ -34,7 +34,7 @@ flowchart TD
 ### 2.1 Structured-Hybrid Chat & GenUI
 - **Core paradigm:** Structured-Hybrid Chat — chat drives intent and orchestration, paired with **inline handcrafted Level-1 Tool-Bound Static GenUI** React cards (`<TaskCard />`, `<TeamWorkloadCard />`, `<ApprovalCard />`, `<KnowledgeIngestCard />`), inspectable companion views, and 1-tap reusable **Skills / Executive Briefings** (e.g., weekly standup brief, overdue P0 triage) to eliminate the blank-cursor problem.
 - **No layout drift:** Core entities, navigation, and approval controls stay fixed to preserve spatial muscle memory and auditability.
-- **Optional Phase 2:** If ad-hoc dynamic executive dashboards are needed later, add **Vercel `json-render`** strictly inside an isolated, read-only `render_briefing` tool surface (never for mutating flows).
+- **Read-only Inline GenUI (`json-render`):** Vercel **`json-render`** (`@json-render/core@0.24.0` + `@json-render/react@0.24.0`, Inline Mode via `pipeJsonRender` + `useJsonRenderMessage`) renders dynamic, read-only executive charts (`BarChart`, `DonutChart`), KPIs (`Metric`), tables (`DataTable`), callouts, and interactive `TaskItem` rows from a shared Zod v4 catalog (`src/shared/genui-catalog.ts`). Mutating / HITL flows remain strictly server-enforced Level-1 GenUI cards, and silent read tools like `workspace_search` appear only in `ActivityTracePill` (never dumping unsolicited task cards).
 
 ### 2.2 Real-Time Agentic Status Streaming
 Replace static "Typing..." spinners with semantic, phase-accurate live status (`Düşünüyor...` → `Kullanıcılar taranıyor...` → `Görevler güncelleniyor...` → `Bilgi merkezi güncelleniyor...`):

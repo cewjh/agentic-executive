@@ -16,6 +16,10 @@ describe("Bilingual prompts & post-RAG reply-language anchor", () => {
 		expect(prompt).toContain("skip preambles");
 		expect(prompt).toContain("workspace_bulk_update_tasks");
 		expect(prompt).toContain("concise executive report");
+		expect(prompt).toContain("BarChart");
+		expect(prompt).toContain("DonutChart");
+		expect(prompt).toContain("never draw ASCII text charts");
+		expect(prompt).toContain("summary object from workspace_search");
 	});
 
 	it("emits explicit post-RAG anchor for auto, always_tr, and always_en modes", () => {

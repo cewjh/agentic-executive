@@ -1,0 +1,265 @@
+import { SPEC_DATA_PART_TYPE } from "@json-render/core";
+import type { UIMessage } from "ai";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { MessageList } from "../../src/client/features/chat/MessageList";
+import { LocaleProvider } from "../../src/client/providers/LocaleProvider";
+import type { MemberWorkload, TaskWithDerived, User } from "../../src/shared/types";
+
+const noop = () => {};
+const noopAsync = async () => true;
+
+function renderMessages(messages: UIMessage[]): string {
+	return renderToStaticMarkup(
+		createElement(
+			LocaleProvider,
+			null,
+			createElement(MessageList, {
+				messages,
+				isStreaming: false,
+				liveStatus: null,
+				tasks: [],
+				users: [],
+				memories: [],
+				documents: [],
+				onApproveTool: noop,
+				onUndoAudit: noopAsync,
+				onResolveConflict: noopAsync,
+				onInspectTask: noop,
+				onInspectMember: noop,
+				onOpenKnowledge: noop,
+				onIngestComplete: noop,
+			}),
+		),
+	);
+}
+
+const sampleTasks: TaskWithDerived[] = [
+	{
+		id: "t-eng-42",
+		key: "ENG-42",
+		title: "API Auth Migration",
+		description: "Cut over session tokens",
+		status: "todo",
+		priority: "p0",
+		assigneeId: "u-deniz",
+		estimatedHours: 16,
+		dueDate: "2026-12-17",
+		recordState: "active",
+		createdAt: "2026-12-19T00:00:00Z",
+		updatedAt: "2026-12-19T00:00:00Z",
+		isOverdue: true,
+		daysOverdue: 3,
+	},
+	{
+		id: "t-eng-47",
+		key: "ENG-47",
+		title: "Billing Webhook Retry",
+		description: "Retry invoice webhooks",
+		status: "todo",
+		priority: "p0",
+		assigneeId: "u-deniz",
+		estimatedHours: 14,
+		dueDate: "2026-12-18",
+		recordState: "active",
+		createdAt: "2026-12-19T00:00:00Z",
+		updatedAt: "2026-12-19T00:00:00Z",
+		isOverdue: true,
+		daysOverdue: 2,
+	},
+	{
+		id: "t-ops-09",
+		key: "OPS-09",
+		title: "Vendor SLA Renewal",
+		description: "Confirm uptime window",
+		status: "todo",
+		priority: "p0",
+		assigneeId: "u-selin",
+		estimatedHours: 15,
+		dueDate: "2026-12-20",
+		recordState: "active",
+		createdAt: "2026-12-19T00:00:00Z",
+		updatedAt: "2026-12-19T00:00:00Z",
+		isOverdue: false,
+		daysOverdue: 0,
+	},
+	{
+		id: "t-eng-39",
+		key: "ENG-39",
+		title: "Zero-Downtime Schema Rollout",
+		description: "Schema rollout checklist",
+		status: "todo",
+		priority: "p1",
+		assigneeId: "u-elif",
+		estimatedHours: 8,
+		dueDate: "2026-12-14",
+		recordState: "active",
+		createdAt: "2026-12-19T00:00:00Z",
+		updatedAt: "2026-12-19T00:00:00Z",
+		isOverdue: true,
+		daysOverdue: 6,
+	},
+];
+
+const sampleWorkloadMember: MemberWorkload & { user: User } = {
+	userId: "u-deniz",
+	weeklyCapacityHours: 40,
+	activeHours: 46,
+	activeTaskCount: 3,
+	overdueCount: 2,
+	overdueP0Count: 2,
+	workloadPct: 115,
+	band: "critical",
+	user: {
+		id: "u-deniz",
+		name: "Deniz Kaya",
+		email: "deniz@example.com",
+		role: "Staff Platform Engineer",
+		department: "Engineering",
+		weeklyCapacityHours: 40,
+		avatarInitials: "DK",
+		status: "active",
+		createdAt: "2026-12-19T00:00:00Z",
+		updatedAt: "2026-12-19T00:00:00Z",
+	},
+};
+
+describe("MessageList GenUI rendering & silent workspace_search regression", () => {
+	it("does not dump 4 unsolicited TaskCard boxes on workspace_search and renders json-render chart", () => {
+		const msg = {
+			id: "m-1",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_search",
+					toolCallId: "call-1",
+					state: "output-available",
+					input: {},
+					output: { tasks: sampleTasks, users: [] },
+				},
+				{
+					type: "text",
+					text: "Current task status overview:",
+					state: "done",
+				},
+				{
+					type: SPEC_DATA_PART_TYPE,
+					data: { type: "patch", patch: { op: "add", path: "/root", value: "c1" } },
+				},
+				{
+					type: SPEC_DATA_PART_TYPE,
+					data: {
+						type: "patch",
+						patch: {
+							op: "add",
+							path: "/elements/c1",
+							value: {
+								type: "Card",
+								props: { title: "Task Status Chart" },
+								children: ["b1"],
+							},
+						},
+					},
+				},
+				{
+					type: SPEC_DATA_PART_TYPE,
+					data: {
+						type: "patch",
+						patch: {
+							op: "add",
+							path: "/elements/b1",
+							value: {
+								type: "BarChart",
+								props: {
+									title: "Status Distribution",
+									data: [
+										{ label: "Todo", value: 4, tone: "accent" },
+										{ label: "Done", value: 1, tone: "safe" },
+									],
+								},
+								children: [],
+							},
+						},
+					},
+				},
+			],
+		} as unknown as UIMessage;
+
+		const html = renderMessages([msg]);
+
+		// Unsolicited task cards must NOT be rendered from workspace_search
+		expect(html).not.toContain("API Auth Migration");
+		expect(html).not.toContain("Billing Webhook Retry");
+		expect(html).not.toContain("Vendor SLA Renewal");
+		expect(html).not.toContain("Zero-Downtime Schema Rollout");
+		expect(html).not.toContain("ENG-42");
+
+		// ActivityTracePill, prose text, and json-render chart MUST be rendered
+		expect(html).toContain('aria-expanded="false"');
+		expect(html).toContain("Current task status overview:");
+		expect(html).toContain("Task Status Chart");
+		expect(html).toContain("Status Distribution");
+	});
+
+	it("renders TeamWorkloadCard when no spec exists and suppresses duplicate when spec is present", () => {
+		const withoutSpec = {
+			id: "m-wl-1",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_get_member_workload",
+					toolCallId: "call-wl-1",
+					state: "output-available",
+					input: {},
+					output: { members: [sampleWorkloadMember] },
+				},
+			],
+		} as unknown as UIMessage;
+
+		const htmlWithoutSpec = renderMessages([withoutSpec]);
+		expect(htmlWithoutSpec).toContain("Deniz Kaya");
+		expect(htmlWithoutSpec).toContain("115%");
+
+		const withSpec = {
+			id: "m-wl-2",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_get_member_workload",
+					toolCallId: "call-wl-2",
+					state: "output-available",
+					input: {},
+					output: { members: [sampleWorkloadMember] },
+				},
+				{
+					type: SPEC_DATA_PART_TYPE,
+					data: { type: "patch", patch: { op: "add", path: "/root", value: "wl-card" } },
+				},
+				{
+					type: SPEC_DATA_PART_TYPE,
+					data: {
+						type: "patch",
+						patch: {
+							op: "add",
+							path: "/elements/wl-card",
+							value: {
+								type: "BarChart",
+								props: {
+									title: "Custom Workload Chart",
+									unit: "%",
+									data: [{ label: "Deniz", value: 115, tone: "danger" }],
+								},
+								children: [],
+							},
+						},
+					},
+				},
+			],
+		} as unknown as UIMessage;
+
+		const htmlWithSpec = renderMessages([withSpec]);
+		expect(htmlWithSpec).toContain("Custom Workload Chart");
+		expect(htmlWithSpec).not.toContain("Deniz Kaya");
+	});
+});

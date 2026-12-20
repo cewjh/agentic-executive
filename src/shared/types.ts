@@ -116,6 +116,16 @@ export interface WorkloadSummary {
 	overloadedCount: number;
 }
 
+export interface WorkspaceTaskSummary {
+	totalTasks: number;
+	activeTasks: number;
+	overdueCount: number;
+	overdueP0Count: number;
+	totalEstimatedHours: number;
+	byStatus: Record<TaskStatus, number>;
+	byPriority: Record<TaskPriority, number>;
+}
+
 export interface WorkloadResponse {
 	members: Array<MemberWorkload & { user: User }>;
 	summary: WorkloadSummary;

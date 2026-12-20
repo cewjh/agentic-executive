@@ -1,7 +1,7 @@
 # NOW — Current Workspace State
 
 - **Last updated:** 2026-12-20
-- **Current milestone:** **v1 SHIPPED & LIVE** — Plans **`003`–`007` 100% COMPLETE** at [`https://agentic-executive.cewjh-i.workers.dev`](https://agentic-executive.cewjh-i.workers.dev) (Version `e13df3c9-2121-43d1-b7a6-bcd31c7fa122`, `113 ms` startup).
+- **Current milestone:** **v1 SHIPPED & LIVE** — Plans **`003`–`007` 100% COMPLETE** at [`https://agentic-executive.cewjh-i.workers.dev`](https://agentic-executive.cewjh-i.workers.dev) (Version `e13df3c9-2121-43d1-b7a6-bcd31c7fa122`, `113 ms` startup), plus post-v1 inline **`json-render` GenUI charts** and `workspace_search` silent-tool card fix.
 
 ## Completed Roadmap (Archived)
 1. **Plan 003 (Done):** [`003-scaffold-and-foundation.md`](./plans/archive/003-scaffold-and-foundation.md) — Live scaffold, `src/shared/`, D1+FTS5 (`0df7a914-d65d-4583-a8ba-a383d3679b0f`), R2, Vectorize, AI Gateway, CI & Blind Reviewer `PASS`.

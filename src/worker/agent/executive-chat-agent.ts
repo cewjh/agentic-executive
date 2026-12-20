@@ -1,4 +1,5 @@
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
+import { pipeJsonRender } from "@json-render/core";
 import {
 	convertToModelMessages,
 	createUIMessageStream,
@@ -180,7 +181,7 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 						}),
 				);
 
-				writer.merge(result.toUIMessageStream({ sendReasoning: true }));
+				writer.merge(pipeJsonRender(result.toUIMessageStream({ sendReasoning: true })));
 			},
 			onError: (err) => {
 				void telemetry.flush(ctx);
