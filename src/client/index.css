@@ -1,7 +1,37 @@
 @import "tailwindcss";
+@import "streamdown/styles.css";
 @import "geist/css/sans.css";
 @import "geist/css/mono.css";
 @import "./styles/tokens.css";
+
+@source "../../node_modules/streamdown/dist/*.js";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+	--color-background: var(--bg-canvas);
+	--color-foreground: var(--ink-primary);
+	--color-card: var(--bg-surface);
+	--color-card-foreground: var(--ink-primary);
+	--color-popover: var(--bg-surface);
+	--color-popover-foreground: var(--ink-primary);
+	--color-primary: var(--accent-primary);
+	--color-primary-foreground: var(--accent-primary-ink);
+	--color-secondary: var(--bg-surface-hover);
+	--color-secondary-foreground: var(--ink-primary);
+	--color-muted: var(--bg-surface);
+	--color-muted-foreground: var(--ink-secondary);
+	--color-accent: var(--bg-surface-hover);
+	--color-accent-foreground: var(--ink-primary);
+	--color-destructive: var(--status-danger);
+	--color-destructive-foreground: var(--accent-primary-ink);
+	--color-border: var(--border-hairline);
+	--color-input: var(--border-strong);
+	--color-ring: var(--focus-ring-color);
+	--color-sidebar: var(--bg-rail);
+	--color-sidebar-foreground: var(--ink-primary);
+	--color-sidebar-border: var(--border-hairline);
+}
 
 @layer base {
 	html,
@@ -53,4 +83,69 @@
 		transition-duration: 0.01ms;
 		scroll-behavior: auto;
 	}
+}
+
+/* Compact chat-tuned prose overrides for Streamdown output (unlayered beats Tailwind utilities) */
+.ae-markdown [data-streamdown="heading-1"] {
+	margin-top: 1.15em;
+	margin-bottom: 0.45em;
+	font-size: 1.25rem;
+	line-height: 1.3;
+	letter-spacing: -0.02em;
+}
+
+.ae-markdown [data-streamdown="heading-2"] {
+	margin-top: 1.05em;
+	margin-bottom: 0.4em;
+	font-size: 1.1rem;
+	line-height: 1.35;
+	letter-spacing: -0.015em;
+}
+
+.ae-markdown [data-streamdown="heading-3"] {
+	margin-top: 0.95em;
+	margin-bottom: 0.35em;
+	font-size: 0.975rem;
+	line-height: 1.4;
+	letter-spacing: -0.01em;
+}
+
+.ae-markdown [data-streamdown="heading-4"],
+.ae-markdown [data-streamdown="heading-5"],
+.ae-markdown [data-streamdown="heading-6"] {
+	margin-top: 0.85em;
+	margin-bottom: 0.3em;
+	font-size: 0.91rem;
+	line-height: 1.4;
+}
+
+.ae-markdown [data-streamdown="unordered-list"],
+.ae-markdown [data-streamdown="ordered-list"] {
+	margin-top: 0.35em;
+	margin-bottom: 0.5em;
+	padding-inline-start: 1.25rem;
+	list-style-position: outside;
+}
+
+.ae-markdown [data-streamdown="list-item"] {
+	padding-block: 0.15rem;
+}
+
+.ae-markdown [data-streamdown="inline-code"] {
+	border: 1px solid var(--border-hairline);
+	background-color: var(--bg-surface);
+	padding: 0.1em 0.35em;
+	font-size: 0.86em;
+}
+
+.ae-markdown p {
+	margin-block: 0.45em;
+}
+
+.ae-markdown > div > :first-child {
+	margin-top: 0;
+}
+
+.ae-markdown > div > :last-child {
+	margin-bottom: 0;
 }

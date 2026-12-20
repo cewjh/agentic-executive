@@ -24,6 +24,7 @@ import type {
 } from "../../../shared/types";
 import * as m from "../../paraglide/messages.js";
 import { ActivityTracePill, type TraceItem } from "./ActivityTracePill";
+import { ChatMarkdown } from "./ChatMarkdown";
 import { ConflictMemoryCard } from "./cards/ConflictMemoryCard";
 import { DestructiveImpactCard } from "./cards/DestructiveImpactCard";
 import { KnowledgeIngestCard } from "./cards/KnowledgeIngestCard";
@@ -195,14 +196,16 @@ export function MessageList({
 					if (isTextUIPart(part)) {
 						if (!part.text.trim()) continue;
 						textOrdinal += 1;
+						const isPartStreaming =
+							isStreaming &&
+							isLastAssistant &&
+							(part.state === "streaming" || part.state === undefined);
 						bodyBlocks.push(
-							<div
+							<ChatMarkdown
 								key={`${msg.id}-txt-${textOrdinal}`}
-								className="whitespace-pre-wrap break-words text-[14.5px] leading-[1.6]"
-								style={{ color: "var(--ink-primary)" }}
-							>
-								{part.text}
-							</div>,
+								content={part.text}
+								isStreaming={isPartStreaming}
+							/>,
 						);
 						continue;
 					}
