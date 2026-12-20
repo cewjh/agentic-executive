@@ -38,6 +38,22 @@ describe("Deterministic 4-tier HITL policy", () => {
 		expect(bulk.decision).toBe("user-approval");
 		expect(bulk.reason?.code).toBe("hitl_bulk_reassign_plan");
 
+		const bulkUpdate = await evaluateToolHitlPolicy("workspace_bulk_update_tasks", {
+			taskIds: ["t1", "t2", "t3"],
+			status: "todo",
+			priority: "p1",
+			assigneeId: "u-mert",
+		});
+		expect(bulkUpdate.tier).toBe(2);
+		expect(bulkUpdate.decision).toBe("user-approval");
+		expect(bulkUpdate.reason?.code).toBe("hitl_bulk_update_plan");
+		expect(bulkUpdate.reason?.params).toEqual({
+			count: 3,
+			status: "todo",
+			priority: "p1",
+			assigneeId: "u-mert",
+		});
+
 		const removeMember = await evaluateToolHitlPolicy("workspace_manage_member", {
 			action: "remove",
 			userId: "u-deniz",

@@ -170,6 +170,50 @@ export function createWorkspaceTools(
 			},
 		}),
 
+		workspace_bulk_update_tasks: tool({
+			description:
+				"Update status, priority, and/or assigneeId for multiple tasks in a single batch call. Requires Tier-2 user approval before running. Prefer this over calling workspace_upsert_task repeatedly for 2+ tasks.",
+			inputSchema: z
+				.object({
+					taskIds: z.array(z.string().min(1)).min(1).max(50),
+					status: TaskStatusSchema.optional(),
+					priority: TaskPrioritySchema.optional(),
+					assigneeId: z.string().min(1).nullable().optional(),
+				})
+				.refine(
+					(v) => v.status !== undefined || v.priority !== undefined || v.assigneeId !== undefined,
+					{
+						message: "At least one field (status, priority, or assigneeId) is required",
+					},
+				),
+			execute: async ({ taskIds, status, priority, assigneeId }) => {
+				const patch: {
+					status?: typeof status;
+					priority?: typeof priority;
+					assigneeId?: typeof assigneeId;
+				} = {};
+				if (status !== undefined) patch.status = status;
+				if (priority !== undefined) patch.priority = priority;
+				if (assigneeId !== undefined) patch.assigneeId = assigneeId;
+
+				const updated = [];
+				const auditIds: string[] = [];
+				for (const taskId of taskIds) {
+					const res = await updateTask(db, taskId, patch);
+					updated.push(res.task);
+					auditIds.push(res.auditId);
+				}
+				return {
+					updatedCount: updated.length,
+					tasks: updated,
+					auditIds,
+					patch,
+					undoScope: "workspace" as const,
+					languageAnchor: anchor(),
+				};
+			},
+		}),
+
 		workspace_delete_preview: tool({
 			description:
 				"Dry-run blast-radius preview for removing a team member: active tasks, overdue P0s, total hours, and lowest-load reassignment candidates.",

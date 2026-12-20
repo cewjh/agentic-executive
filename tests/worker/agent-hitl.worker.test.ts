@@ -6,6 +6,7 @@ import { z } from "zod";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
 import { getEnabledPluginTools, setPluginEnabled } from "../../src/plugins/registry";
 import { evaluateToolHitlPolicy } from "../../src/worker/agent/hitl-policy";
+import { prepareAgentStep } from "../../src/worker/agent/prompts";
 import { seedDemoData } from "../../src/worker/db/seed";
 
 async function execStatements(db: D1Database, sql: string) {
@@ -37,14 +38,15 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		await seedDemoData(env.DB);
 	});
 
-	it("exposes all 11 tools when plugins are enabled, excludes disabled plugins, and degrades web_search gracefully", async () => {
+	it("exposes all 12 tools when plugins are enabled, excludes disabled plugins, and degrades web_search gracefully", async () => {
 		const all = await getEnabledPluginTools(env.DB, {
 			env,
 			locale: "en",
 			replyLanguageMode: "auto",
 			sessionId: "s-test",
 		});
-		expect(Object.keys(all.tools)).toHaveLength(11);
+		expect(Object.keys(all.tools)).toHaveLength(12);
+		expect(all.tools.workspace_bulk_update_tasks).toBeDefined();
 
 		// web_search degrades gracefully without API key
 		const webTool = all.tools.web_search as unknown as {
@@ -54,7 +56,7 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		expect(webRes.unavailable).toBe(true);
 		expect(webRes.reasonCode).toBe("missing_api_key");
 
-		// Disabling workspace-hub removes its 6 tools cleanly
+		// Disabling workspace-hub removes its 7 tools cleanly
 		await setPluginEnabled(env.DB, env, "workspace-hub", false);
 		const reduced = await getEnabledPluginTools(env.DB, {
 			env,
@@ -64,6 +66,100 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		});
 		expect(Object.keys(reduced.tools)).toHaveLength(5);
 		expect(reduced.tools.workspace_search).toBeUndefined();
+		expect(reduced.tools.workspace_bulk_update_tasks).toBeUndefined();
+	});
+
+	it("updates multiple tasks in one batch via workspace_bulk_update_tasks and forces final summary on last step", async () => {
+		const all = await getEnabledPluginTools(env.DB, {
+			env,
+			locale: "tr",
+			replyLanguageMode: "auto",
+			sessionId: "s-bulk",
+		});
+		const bulkTool = all.tools.workspace_bulk_update_tasks as unknown as {
+			execute: (input: { taskIds: string[]; status?: string }) => Promise<{
+				updatedCount: number;
+				auditIds: string[];
+				tasks: Array<{ id: string; status: string }>;
+			}>;
+		};
+		const res = await bulkTool.execute({
+			taskIds: ["t-eng-42", "t-ops-09"],
+			status: "todo",
+		});
+		expect(res.updatedCount).toBe(2);
+		expect(res.auditIds).toHaveLength(2);
+		expect(res.tasks.every((t) => t.status === "todo")).toBe(true);
+
+		let callCount = 0;
+		const seenToolChoices: unknown[] = [];
+		const model = new MockLanguageModelV4({
+			doStream: async (options) => {
+				callCount += 1;
+				seenToolChoices.push(options.toolChoice);
+				if (options.toolChoice?.type === "none") {
+					return {
+						stream: simulateReadableStream({
+							chunks: [
+								{ type: "stream-start", warnings: [] },
+								{ type: "text-start", id: "t-final" },
+								{ type: "text-delta", id: "t-final", delta: "Summary complete." },
+								{ type: "text-end", id: "t-final" },
+								{
+									type: "finish",
+									finishReason: { unified: "stop", raw: "stop" },
+									usage: {
+										inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+										outputTokens: { total: 3, text: 3, reasoning: 0 },
+									},
+								},
+							],
+						}),
+					};
+				}
+				return {
+					stream: simulateReadableStream({
+						chunks: [
+							{ type: "stream-start", warnings: [] },
+							{
+								type: "tool-call",
+								toolCallId: `tc-${callCount}`,
+								toolName: "noop_read",
+								input: JSON.stringify({ step: callCount }),
+							},
+							{
+								type: "finish",
+								finishReason: { unified: "tool-calls", raw: "tool-calls" },
+								usage: {
+									inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+									outputTokens: { total: 3, text: 0, reasoning: 0 },
+								},
+							},
+						],
+					}),
+				};
+			},
+		});
+
+		const loopResult = streamText({
+			model,
+			system: "Base instructions",
+			prompt: "Run loop",
+			stopWhen: stepCountIs(3),
+			prepareStep: ({ stepNumber }) =>
+				prepareAgentStep({ stepNumber, maxSteps: 3, baseSystem: "Base instructions" }),
+			tools: {
+				noop_read: tool({
+					description: "Read step",
+					inputSchema: z.object({ step: z.number() }),
+					execute: async ({ step }) => ({ ok: true, step }),
+				}),
+			},
+		});
+		const finalText = await loopResult.text;
+		expect(callCount).toBe(3);
+		expect(seenToolChoices[2]).toEqual({ type: "none" });
+		expect(finalText).toBe("Summary complete.");
 	});
 
 	it("verifies AI SDK v7 streamText + toolApproval pauses on Tier-3 call without executing", async () => {

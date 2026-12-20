@@ -105,7 +105,10 @@ function ChatSession({
 	const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
 	const [replyLanguageMode, setReplyLanguageMode] = useState<ReplyLanguageMode>("auto");
 	const [privacyMode, setPrivacyMode] = useState<PrivacyMode>("standard");
-	const [liveStatusCode, setLiveStatusCode] = useState<string | null>(null);
+	const [liveStatus, setLiveStatus] = useState<{
+		code: string;
+		params?: Record<string, string | number>;
+	} | null>(null);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const optionsRef = useRef({ locale, replyLanguageMode, privacyMode });
 	optionsRef.current = { locale, replyLanguageMode, privacyMode };
@@ -146,14 +149,18 @@ function ChatSession({
 		}),
 		onData: (part) => {
 			if (part.type === "data-status" && part.data && typeof part.data === "object") {
-				const code = (part.data as { code?: unknown }).code;
-				if (typeof code === "string") {
-					setLiveStatusCode(code);
+				const raw = part.data as { code?: unknown; params?: unknown };
+				if (typeof raw.code === "string") {
+					const params =
+						raw.params && typeof raw.params === "object"
+							? (raw.params as Record<string, string | number>)
+							: undefined;
+					setLiveStatus({ code: raw.code, params });
 				}
 			}
 		},
 		onTurnEnd: () => {
-			setLiveStatusCode(null);
+			setLiveStatus(null);
 			void onRefreshData();
 		},
 	});
@@ -320,7 +327,7 @@ function ChatSession({
 					<MessageList
 						messages={messages}
 						isStreaming={isBusy}
-						liveStatusCode={liveStatusCode}
+						liveStatus={liveStatus}
 						tasks={tasks}
 						users={users}
 						memories={memories}

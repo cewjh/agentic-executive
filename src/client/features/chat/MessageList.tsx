@@ -23,7 +23,7 @@ import type {
 	User,
 } from "../../../shared/types";
 import * as m from "../../paraglide/messages.js";
-import { ActivityTracePill, type TraceItem } from "./ActivityTracePill";
+import { ActivityTracePill, type TraceItem, traceLabelForTool } from "./ActivityTracePill";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { ConflictMemoryCard } from "./cards/ConflictMemoryCard";
 import { DestructiveImpactCard } from "./cards/DestructiveImpactCard";
@@ -34,10 +34,15 @@ import { TeamWorkloadCard } from "./cards/TeamWorkloadCard";
 import { UndoReceiptBar } from "./cards/UndoReceiptBar";
 import { type WebSourceItem, WebSourcesCard } from "./cards/WebSourcesCard";
 
+export interface LiveStatusState {
+	code: string;
+	params?: Record<string, string | number>;
+}
+
 export interface MessageListProps {
 	messages: readonly UIMessage[];
 	isStreaming: boolean;
-	liveStatusCode: string | null;
+	liveStatus: LiveStatusState | null;
 	tasks: readonly TaskWithDerived[];
 	users: readonly User[];
 	memories: readonly KbMemory[];
@@ -76,10 +81,19 @@ function parseApprovalPayload(reason: unknown): HitlApprovalPayload | null {
 	}
 }
 
-function mapLiveStatus(code: string): string {
-	switch (code) {
+function mapLiveStatus(status: LiveStatusState): string {
+	switch (status.code) {
 		case "trace_thinking":
 			return m.chat_trace_thinking();
+		case "trace_synthesizing":
+			return m.chat_trace_synthesizing();
+		case "trace_tool": {
+			const toolName = status.params?.tool;
+			if (typeof toolName === "string" && toolName.trim()) {
+				return traceLabelForTool(toolName);
+			}
+			return m.chat_steps_running();
+		}
 		default:
 			return m.chat_steps_running();
 	}
@@ -109,7 +123,7 @@ function splitUserTextAndAttachments(raw: string): {
 export function MessageList({
 	messages,
 	isStreaming,
-	liveStatusCode,
+	liveStatus,
 	tasks,
 	users,
 	memories,
@@ -243,6 +257,7 @@ export function MessageList({
 								state === "error" ||
 								(state === "complete" &&
 									(toolName === "workspace_bulk_reassign" ||
+										toolName === "workspace_bulk_update_tasks" ||
 										(toolName === "workspace_manage_member" && rawInput.action === "remove") ||
 										(toolName === "kb_delete_item" && rawInput.itemType === "document"))))
 						) {
@@ -369,6 +384,14 @@ export function MessageList({
 									summary={m.chat_card_bulk_done({ count })}
 								/>,
 							);
+						} else if (toolName === "workspace_bulk_update_tasks") {
+							const count = Number(rawOutput.updatedCount ?? 0);
+							bodyBlocks.push(
+								<UndoReceiptBar
+									key={`${msg.id}-bulku-${toolCallId}`}
+									summary={m.chat_card_bulk_update_done({ count })}
+								/>,
+							);
 						} else if (toolName === "kb_save_memory") {
 							const outcome = String(rawOutput.outcome ?? "ADD");
 							const mem = rawOutput.memory as KbMemory | undefined;
@@ -463,7 +486,7 @@ export function MessageList({
 				);
 			})}
 
-			{isStreaming && liveStatusCode && (
+			{isStreaming && liveStatus && (
 				<div
 					aria-live="polite"
 					className="inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px]"
@@ -480,7 +503,7 @@ export function MessageList({
 						className="animate-spin"
 						style={{ color: "var(--accent-primary)" }}
 					/>
-					<span>{mapLiveStatus(liveStatusCode)}</span>
+					<span>{mapLiveStatus(liveStatus)}</span>
 				</div>
 			)}
 

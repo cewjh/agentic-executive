@@ -65,6 +65,41 @@ export async function evaluateToolHitlPolicy(
 			};
 		}
 
+		case "workspace_bulk_update_tasks": {
+			const taskIds = Array.isArray(input.taskIds)
+				? input.taskIds.filter((x): x is string => typeof x === "string")
+				: [];
+			const status = typeof input.status === "string" ? input.status : undefined;
+			const priority = typeof input.priority === "string" ? input.priority : undefined;
+			const hasAssignee = "assigneeId" in input && input.assigneeId !== undefined;
+			const assigneeId =
+				typeof input.assigneeId === "string"
+					? input.assigneeId
+					: input.assigneeId === null
+						? null
+						: undefined;
+			return {
+				tier: 2,
+				decision: "user-approval",
+				reason: {
+					tier: 2,
+					code: "hitl_bulk_update_plan",
+					params: {
+						count: taskIds.length,
+						...(status ? { status } : {}),
+						...(priority ? { priority } : {}),
+						...(hasAssignee ? { assigneeId: assigneeId ?? "none" } : {}),
+					},
+					preview: {
+						taskIds,
+						status: status ?? null,
+						priority: priority ?? null,
+						assigneeId: hasAssignee ? (assigneeId ?? null) : undefined,
+					},
+				},
+			};
+		}
+
 		case "workspace_manage_member": {
 			if (input.action !== "remove") {
 				return { tier: 1, decision: "approved" };

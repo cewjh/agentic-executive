@@ -9,13 +9,14 @@ import {
 	type ToolSet,
 } from "ai";
 import { getEnabledPluginTools } from "../../plugins/registry";
+import { MAX_AGENT_STEPS } from "../../shared/constants";
 import { ChatBodyOptionsSchema } from "../../shared/schemas";
 import type { ExecutiveAgentState } from "../../shared/types";
 import { createRoutedChatModel } from "../llm/router";
 import { createWorkerTelemetry } from "../observability/langfuse";
 import { hydrateLatestTurnR2Attachments, stripHistoricalBase64Payloads } from "./history-hygiene";
 import { evaluateToolHitlPolicy } from "./hitl-policy";
-import { buildSystemPrompt } from "./prompts";
+import { buildSystemPrompt, prepareAgentStep } from "./prompts";
 
 /**
  * Durable ExecutiveChatAgent Durable Object (Plan 006).
@@ -98,11 +99,19 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 
 		const stream = createUIMessageStream({
 			execute: async ({ writer }) => {
-				writer.write({
-					type: "data-status",
-					data: { code: "trace_thinking", params: {} },
-					transient: true,
-				});
+				const emitStatus = (code: string, params: Record<string, string | number> = {}) => {
+					try {
+						writer.write({
+							type: "data-status",
+							data: { code, params },
+							transient: true,
+						});
+					} catch {
+						// stream already closed
+					}
+				};
+
+				emitStatus("trace_thinking");
 
 				const result = telemetry.withAttributes(
 					{
@@ -126,7 +135,21 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 							tools,
 							toolChoice: "auto",
 							maxOutputTokens: 2048,
-							stopWhen: stepCountIs(6),
+							stopWhen: stepCountIs(MAX_AGENT_STEPS),
+							prepareStep: ({ stepNumber }) =>
+								prepareAgentStep({
+									stepNumber,
+									maxSteps: MAX_AGENT_STEPS,
+									baseSystem: system,
+								}),
+							onStepStart: ({ stepNumber }) => {
+								if (stepNumber > 0) {
+									emitStatus("trace_synthesizing");
+								}
+							},
+							onToolExecutionStart: ({ toolCall }) => {
+								emitStatus("trace_tool", { tool: toolCall.toolName });
+							},
 							abortSignal: options?.abortSignal,
 							telemetry: telemetry.enabled
 								? {

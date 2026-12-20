@@ -14,6 +14,40 @@ export interface PlanPreviewCardProps {
 	onRespond: (approved: boolean) => void;
 }
 
+function formatStatusLabel(status: string): string {
+	switch (status) {
+		case "backlog":
+			return m.status_backlog();
+		case "todo":
+			return m.status_todo();
+		case "in_progress":
+			return m.status_in_progress();
+		case "in_review":
+			return m.status_in_review();
+		case "done":
+			return m.status_done();
+		case "cancelled":
+			return m.status_cancelled();
+		default:
+			return status;
+	}
+}
+
+function formatPriorityLabel(priority: string): string {
+	switch (priority) {
+		case "p0":
+			return m.priority_p0();
+		case "p1":
+			return m.priority_p1();
+		case "p2":
+			return m.priority_p2();
+		case "p3":
+			return m.priority_p3();
+		default:
+			return priority;
+	}
+}
+
 export function PlanPreviewCard({
 	toolName,
 	payload,
@@ -28,13 +62,39 @@ export function PlanPreviewCard({
 	const taskIds = Array.isArray(rawInput.taskIds)
 		? rawInput.taskIds.filter((x): x is string => typeof x === "string")
 		: [];
+	const isBulkReassign = toolName === "workspace_bulk_reassign";
+	const isBulkUpdate = toolName === "workspace_bulk_update_tasks";
+	const isBulk = isBulkReassign || isBulkUpdate;
+
 	const toAssigneeId = typeof rawInput.toAssigneeId === "string" ? rawInput.toAssigneeId : null;
-	const targetUser = toAssigneeId ? users.find((u) => u.id === toAssigneeId) : null;
-	const targetLabel = targetUser
-		? targetUser.name
-		: toAssigneeId
-			? toAssigneeId
-			: m.chat_hitl_target_unassigned();
+	const hasAssigneeUpdate =
+		isBulkUpdate && "assigneeId" in rawInput && rawInput.assigneeId !== undefined;
+	const updateAssigneeId =
+		hasAssigneeUpdate && typeof rawInput.assigneeId === "string" ? rawInput.assigneeId : null;
+	const updateStatus =
+		isBulkUpdate && typeof rawInput.status === "string" ? rawInput.status : undefined;
+	const updatePriority =
+		isBulkUpdate && typeof rawInput.priority === "string" ? rawInput.priority : undefined;
+
+	const resolveUserLabel = (userId: string | null) => {
+		if (!userId) return m.chat_hitl_target_unassigned();
+		return users.find((u) => u.id === userId)?.name ?? userId;
+	};
+
+	const targetLabel = resolveUserLabel(toAssigneeId);
+	const updateAssigneeLabel = resolveUserLabel(updateAssigneeId);
+
+	const changeParts: string[] = [];
+	if (updateStatus) {
+		changeParts.push(`${m.task_status_label()}: ${formatStatusLabel(updateStatus)}`);
+	}
+	if (updatePriority) {
+		changeParts.push(`${m.task_priority_label()}: ${formatPriorityLabel(updatePriority)}`);
+	}
+	if (hasAssigneeUpdate) {
+		changeParts.push(updateAssigneeLabel);
+	}
+	const changesSummary = changeParts.join(" · ");
 
 	const settled = approvalState !== "waiting";
 
@@ -43,8 +103,6 @@ export function PlanPreviewCard({
 		setSubmitting(true);
 		onRespond(approved);
 	};
-
-	const isBulk = toolName === "workspace_bulk_reassign";
 
 	return (
 		<article
@@ -64,16 +122,25 @@ export function PlanPreviewCard({
 						style={{ color: "var(--status-warn)", flexShrink: 0 }}
 					/>
 					<h4 className="text-[14px] font-medium" style={{ color: "var(--ink-primary)" }}>
-						{isBulk ? m.chat_hitl_bulk_title() : m.chat_hitl_unknown_title()}
+						{isBulkUpdate
+							? m.chat_hitl_bulk_update_title()
+							: isBulkReassign
+								? m.chat_hitl_bulk_title()
+								: m.chat_hitl_unknown_title()}
 					</h4>
 				</div>
 				<Badge tone="warn">{m.chat_hitl_tier2_badge()}</Badge>
 			</div>
 
 			<p className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
-				{isBulk
-					? m.chat_hitl_bulk_summary({ count: taskIds.length, target: targetLabel })
-					: m.chat_hitl_unknown_summary({ tool: String(payload?.params?.toolName ?? toolName) })}
+				{isBulkUpdate
+					? m.chat_hitl_bulk_update_summary({
+							count: taskIds.length,
+							changes: changesSummary || "—",
+						})
+					: isBulkReassign
+						? m.chat_hitl_bulk_summary({ count: taskIds.length, target: targetLabel })
+						: m.chat_hitl_unknown_summary({ tool: String(payload?.params?.toolName ?? toolName) })}
 			</p>
 
 			{isBulk && taskIds.length > 0 && (
@@ -86,9 +153,24 @@ export function PlanPreviewCard({
 				>
 					{taskIds.map((id) => {
 						const t = tasks.find((item) => item.id === id);
-						const prevOwner = t?.assigneeId
-							? (users.find((u) => u.id === t.assigneeId)?.name ?? t.assigneeId)
-							: m.chat_hitl_target_unassigned();
+						const rowDiffs: string[] = [];
+						if (isBulkReassign) {
+							const prevOwner = resolveUserLabel(t?.assigneeId ?? null);
+							rowDiffs.push(`${prevOwner} → ${targetLabel}`);
+						} else {
+							if (updateStatus) {
+								const prevStatus = t ? formatStatusLabel(t.status) : "—";
+								rowDiffs.push(`${prevStatus} → ${formatStatusLabel(updateStatus)}`);
+							}
+							if (updatePriority) {
+								const prevPrio = t ? formatPriorityLabel(t.priority) : "—";
+								rowDiffs.push(`${prevPrio} → ${formatPriorityLabel(updatePriority)}`);
+							}
+							if (hasAssigneeUpdate) {
+								const prevOwner = resolveUserLabel(t?.assigneeId ?? null);
+								rowDiffs.push(`${prevOwner} → ${updateAssigneeLabel}`);
+							}
+						}
 						return (
 							<li key={id} className="flex flex-wrap items-center justify-between gap-2">
 								<span className="flex min-w-0 items-center gap-2">
@@ -102,7 +184,7 @@ export function PlanPreviewCard({
 									)}
 								</span>
 								<span className="shrink-0 text-[12px]" style={{ color: "var(--ink-muted)" }}>
-									{prevOwner} → {targetLabel}
+									{rowDiffs.join(" · ")}
 								</span>
 							</li>
 						);

@@ -13,6 +13,7 @@ export const FAST_TEXT_MODEL = "@cf/zai-org/glm-4.7-flash";
 
 export const DEFAULT_WEEKLY_CAPACITY_HOURS = 40;
 export const DEFAULT_TASK_ESTIMATED_HOURS = 4;
+export const MAX_AGENT_STEPS = 50;
 
 export const SUPPORTED_KB_TEXT_EXTENSIONS = [".md", ".txt"] as const;
 export const SUPPORTED_KB_RICH_EXTENSIONS = [
