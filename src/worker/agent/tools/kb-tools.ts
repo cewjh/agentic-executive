@@ -27,11 +27,29 @@ export function createKbTools(
 	return {
 		kb_search: tool({
 			description:
-				"Hybrid semantic (embeddinggemma-2 768d) + D1 FTS5 search over active Knowledge Hub documents and memories.",
+				"Hybrid semantic (embeddinggemma-2 768d) + D1 FTS5 search over active Knowledge Hub documents and memories (facts, episodes, rules, preferences). Use when the user's question may depend on uploaded documents or saved personal/organization knowledge.",
 			inputSchema: z.object({
-				query: z.string().min(1).max(2000),
-				topKDocs: z.number().int().min(1).max(12).optional(),
-				topKMemories: z.number().int().min(1).max(10).optional(),
+				query: z
+					.string()
+					.min(1)
+					.max(2000)
+					.describe(
+						"Concise search query rewritten into key terms, entities, or concepts (avoid raw conversational filler).",
+					),
+				topKDocs: z
+					.number()
+					.int()
+					.min(1)
+					.max(12)
+					.optional()
+					.describe("Maximum active document chunks to return (default 8)."),
+				topKMemories: z
+					.number()
+					.int()
+					.min(1)
+					.max(10)
+					.optional()
+					.describe("Maximum active memories to return (default 5)."),
 			}),
 			execute: async ({ query, topKDocs, topKMemories }) => {
 				const result = await hybridSearchKnowledge(

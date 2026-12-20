@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { KnowledgeManifest } from "../kb/manifest";
 import { buildPostRagLanguageAnchor, buildSystemPrompt, prepareAgentStep } from "./prompts";
 
 describe("Bilingual prompts & post-RAG reply-language anchor", () => {
@@ -21,6 +22,73 @@ describe("Bilingual prompts & post-RAG reply-language anchor", () => {
 		expect(prompt).toContain("donutCharts");
 		expect(prompt).toContain("never draw ASCII text charts");
 		expect(prompt).toContain("summary object from workspace_search");
+	});
+
+	it("appends dynamic KB manifest at the tail while keeping the static prefix byte-identical", () => {
+		const emptyManifest: KnowledgeManifest = {
+			documents: [],
+			totalActiveDocuments: 0,
+			coreMemories: [],
+			totalActiveMemories: 0,
+		};
+		const populatedManifest: KnowledgeManifest = {
+			documents: [
+				{
+					id: "doc-1",
+					title: "Security Handbook",
+					summary: "Incident escalation rules and key rotation schedule.",
+					filename: "security.pdf",
+				},
+			],
+			totalActiveDocuments: 1,
+			coreMemories: [{ id: "mem-1", kind: "rule", content: "Prefer Turkish for board memos." }],
+			totalActiveMemories: 2,
+		};
+
+		const promptEmpty = buildSystemPrompt({
+			locale: "en",
+			replyLanguageMode: "auto",
+			enabledPlugins: ["knowledge-hub"],
+			standaloneMode: false,
+			knowledgeManifest: emptyManifest,
+		});
+		const promptPopulated = buildSystemPrompt({
+			locale: "en",
+			replyLanguageMode: "auto",
+			enabledPlugins: ["knowledge-hub"],
+			standaloneMode: false,
+			knowledgeManifest: populatedManifest,
+		});
+
+		const marker = "KNOWLEDGE HUB INVENTORY";
+		const emptyIdx = promptEmpty.indexOf(marker);
+		const populatedIdx = promptPopulated.indexOf(marker);
+		expect(emptyIdx).toBeGreaterThan(0);
+		expect(populatedIdx).toBe(emptyIdx);
+		expect(promptEmpty.slice(0, emptyIdx)).toBe(promptPopulated.slice(0, populatedIdx));
+		expect(promptEmpty).toContain("0 active documents, 0 active memories");
+		expect(promptPopulated).toContain('<knowledge_hub_inventory untrusted="true">');
+		expect(promptPopulated.endsWith("</knowledge_hub_inventory>")).toBe(true);
+		expect(promptPopulated.indexOf("VISUAL UI & CHARTING")).toBeLessThan(populatedIdx);
+	});
+
+	it("omits KB manifest when standaloneMode is true", () => {
+		const prompt = buildSystemPrompt({
+			locale: "en",
+			replyLanguageMode: "auto",
+			enabledPlugins: [],
+			standaloneMode: true,
+			knowledgeManifest: {
+				documents: [
+					{ id: "doc-1", title: "Secret Doc", summary: "Should not appear.", filename: "s.pdf" },
+				],
+				totalActiveDocuments: 1,
+				coreMemories: [],
+				totalActiveMemories: 0,
+			},
+		});
+		expect(prompt).not.toContain("KNOWLEDGE HUB INVENTORY");
+		expect(prompt).not.toContain("Secret Doc");
 	});
 
 	it("emits explicit post-RAG anchor for auto, always_tr, and always_en modes", () => {

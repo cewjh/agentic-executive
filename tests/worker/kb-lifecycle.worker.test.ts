@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
 import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
 import { EMBEDDING_DIMENSIONS } from "../../src/shared/constants";
+import { loadKnowledgeManifest } from "../../src/worker/kb/manifest";
 import { hybridSearchKnowledge } from "../../src/worker/kb/retrieval";
 import {
 	createDocumentUpload,
@@ -244,5 +245,76 @@ describe("Knowledge Hub R2, FTS5, conflict & zero-zombie lifecycle", () => {
 		await undoKbAuditAction({ db: env.DB, ai, docsIndex, memoriesIndex }, del.auditId);
 		const restored = await listMemories(env.DB, { status: "active" });
 		expect(restored.some((m) => m.id === conflicted.memory.id)).toBe(true);
+	});
+
+	it("loads zero-zombie KB manifest and exposes document summary via listDocuments", async () => {
+		const ts = "2026-12-20T12:00:00.000Z";
+		const insertDoc = (
+			id: string,
+			title: string,
+			summary: string | null,
+			status: string,
+			updatedAt: string,
+		) =>
+			env.DB.prepare(
+				`INSERT INTO kb_documents (id, doc_family_id, version_ordinal, title, summary, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at)
+				 VALUES (?, ?, 1, ?, ?, ?, 'text/markdown', 100, ?, ?, 1, NULL, ?, NULL, ?, ?)`,
+			).bind(
+				id,
+				id,
+				title,
+				summary,
+				`${id}.md`,
+				`kb/${id}/${id}.md`,
+				`h-${id}`,
+				status,
+				ts,
+				updatedAt,
+			);
+
+		const insertMem = (id: string, kind: string, content: string, status: string) =>
+			env.DB.prepare(
+				`INSERT INTO kb_memories (id, kind, content, content_hash, source, supersedes_id, conflict_with_id, status, expires_at, created_at, updated_at, last_used_at)
+				 VALUES (?, ?, ?, ?, 'chat', NULL, NULL, ?, NULL, ?, ?, NULL)`,
+			).bind(id, kind, content, `mh-${id}`, status, ts, ts);
+
+		await env.DB.batch([
+			insertDoc(
+				"d-active-sum",
+				"Deployment Guide",
+				"Covers zero-downtime D1 migrations and Workers rollouts.",
+				"active",
+				"2026-12-20T12:02:00.000Z",
+			),
+			insertDoc("d-active-null", "Legacy Notes", null, "active", "2026-12-20T12:01:00.000Z"),
+			insertDoc("d-deleted", "Deleted Doc", "Should not leak.", "deleted", ts),
+			insertDoc("d-superseded", "Old Doc", "Should not leak.", "superseded", ts),
+			insertDoc("d-indexing", "Indexing Doc", "Should not leak.", "indexing", ts),
+			insertDoc("d-failed", "Failed Doc", "Should not leak.", "failed", ts),
+			insertMem("m-rule", "rule", "Always cite exact task keys.", "active"),
+			insertMem("m-pref", "preference", "Respond in concise bullet points.", "active"),
+			insertMem("m-fact", "fact", "Q4 launch target is January 15.", "active"),
+			insertMem("m-deleted", "rule", "Deleted rule must not appear.", "deleted"),
+			insertMem("m-conflict", "rule", "Pending conflict rule must not appear.", "pending_conflict"),
+			insertMem("m-superseded", "preference", "Old pref must not appear.", "superseded"),
+		]);
+
+		const manifest = await loadKnowledgeManifest(env.DB);
+		expect(manifest.totalActiveDocuments).toBe(2);
+		expect(manifest.documents.map((d) => d.id)).toEqual(["d-active-sum", "d-active-null"]);
+		expect(manifest.documents[0]?.summary).toBe(
+			"Covers zero-downtime D1 migrations and Workers rollouts.",
+		);
+		expect(manifest.documents[1]?.summary).toBeNull();
+
+		expect(manifest.totalActiveMemories).toBe(3);
+		expect(manifest.coreMemories).toHaveLength(2);
+		expect(manifest.coreMemories.map((m) => m.id).sort()).toEqual(["m-pref", "m-rule"]);
+
+		const docs = await listDocuments(env.DB, { status: "active" });
+		expect(docs.find((d) => d.id === "d-active-sum")?.summary).toBe(
+			"Covers zero-downtime D1 migrations and Workers rollouts.",
+		);
+		expect(docs.find((d) => d.id === "d-active-null")?.summary).toBeNull();
 	});
 });

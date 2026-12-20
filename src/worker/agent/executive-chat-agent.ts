@@ -13,6 +13,7 @@ import { getEnabledPluginTools } from "../../plugins/registry";
 import { MAX_AGENT_STEPS } from "../../shared/constants";
 import { ChatBodyOptionsSchema } from "../../shared/schemas";
 import type { ExecutiveAgentState } from "../../shared/types";
+import { loadKnowledgeManifest } from "../kb/manifest";
 import { createRoutedChatModel } from "../llm/router";
 import { createWorkerTelemetry } from "../observability/langfuse";
 import { hydrateLatestTurnR2Attachments, stripHistoricalBase64Payloads } from "./history-hygiene";
@@ -60,18 +61,22 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 			this.setState({ locale, replyLanguageMode, privacyMode });
 		}
 
-		const { tools, enabledPluginIds, readyPluginIds } = await getEnabledPluginTools(this.env.DB, {
-			env: this.env,
-			locale,
-			replyLanguageMode,
-			sessionId: this.name,
-		});
+		const [{ tools, enabledPluginIds, readyPluginIds }, knowledgeManifest] = await Promise.all([
+			getEnabledPluginTools(this.env.DB, {
+				env: this.env,
+				locale,
+				replyLanguageMode,
+				sessionId: this.name,
+			}),
+			loadKnowledgeManifest(this.env.DB).catch(() => undefined),
+		]);
 
 		const system = buildSystemPrompt({
 			locale,
 			replyLanguageMode,
 			enabledPlugins: enabledPluginIds,
 			standaloneMode: readyPluginIds.length === 0,
+			knowledgeManifest: enabledPluginIds.includes("knowledge-hub") ? knowledgeManifest : undefined,
 		});
 
 		const { model } = createRoutedChatModel(this.env, { privacyMode });
