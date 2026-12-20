@@ -36,6 +36,7 @@ export async function evaluateToolHitlPolicy(
 		case "workspace_delete_preview":
 		case "kb_search":
 		case "web_search":
+		case "render_ui":
 			return { tier: 0, decision: "not-applicable" };
 
 		case "workspace_upsert_task":

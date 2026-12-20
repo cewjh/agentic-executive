@@ -9,6 +9,7 @@ describe("Deterministic 4-tier HITL policy", () => {
 			"workspace_delete_preview",
 			"kb_search",
 			"web_search",
+			"render_ui",
 		]) {
 			const res = await evaluateToolHitlPolicy(tool, {});
 			expect(res.tier).toBe(0);

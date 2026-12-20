@@ -5,7 +5,7 @@ import {
 	getToolOutput,
 	getToolPartState,
 } from "@cloudflare/ai-chat/react";
-import { SPEC_DATA_PART_TYPE } from "@json-render/core";
+import { SPEC_DATA_PART_TYPE, type Spec } from "@json-render/core";
 import { type DataPart, useJsonRenderMessage } from "@json-render/react";
 import { CircleNotch, FileText } from "@phosphor-icons/react";
 import {
@@ -63,6 +63,16 @@ export interface MessageListProps {
 
 function asRecord(val: unknown): Record<string, unknown> {
 	return val && typeof val === "object" ? (val as Record<string, unknown>) : {};
+}
+
+function isRenderableSpec(val: unknown): val is Spec {
+	if (!val || typeof val !== "object") return false;
+	const candidate = val as { root?: unknown; elements?: unknown };
+	return (
+		typeof candidate.root === "string" &&
+		candidate.elements !== null &&
+		typeof candidate.elements === "object"
+	);
 }
 
 function parseApprovalPayload(reason: unknown): HitlApprovalPayload | null {
@@ -160,6 +170,13 @@ function AssistantMessageRow({
 }: AssistantMessageRowProps) {
 	const { spec, hasSpec } = useJsonRenderMessage(msg.parts as DataPart[]);
 	const firstSpecIndex = msg.parts.findIndex((p) => p.type === SPEC_DATA_PART_TYPE);
+	const hasRenderUiSpec = msg.parts.some((p) => {
+		if (!isToolUIPart(p)) return false;
+		if (getToolOrDynamicToolName(p) !== "render_ui") return false;
+		if (getToolPartState(p) !== "complete") return false;
+		return isRenderableSpec(asRecord(getToolOutput(p)).spec);
+	});
+	const hasVisualBrief = hasSpec || hasRenderUiSpec;
 
 	const traceItems: TraceItem[] = [];
 	const bodyBlocks: React.ReactNode[] = [];
@@ -295,7 +312,7 @@ function AssistantMessageRow({
 
 			// Level-1 Static GenUI output cards (workspace_search is intentionally silent in ActivityTracePill)
 			if (toolName === "workspace_get_member_workload") {
-				if (!hasSpec) {
+				if (!hasVisualBrief) {
 					const members = Array.isArray(rawOutput.members)
 						? (rawOutput.members as Array<MemberWorkload & { user: User }>)
 						: [];
@@ -428,6 +445,18 @@ function AssistantMessageRow({
 						onOpenKnowledge={onOpenKnowledge}
 					/>,
 				);
+			} else if (toolName === "render_ui") {
+				if (isRenderableSpec(rawOutput.spec)) {
+					bodyBlocks.push(
+						<ExecutiveSpecSurface
+							key={`${msg.id}-ui-${toolCallId}`}
+							spec={rawOutput.spec}
+							loading={false}
+							onInspectTask={onInspectTask}
+							onInspectMember={onInspectMember}
+						/>,
+					);
+				}
 			} else if (toolName === "web_search") {
 				const unavailable = rawOutput.unavailable === true;
 				const reasonCode =

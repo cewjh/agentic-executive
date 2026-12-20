@@ -316,6 +316,7 @@
 	"chat_trace_kb_delete": "Bilgi kaydı kaldırılıyor…",
 	"chat_trace_kb_ingest": "Doküman işleme başlatılıyor…",
 	"chat_trace_web_search": "Web'de aranıyor…",
+	"chat_trace_render_ui": "Görsel özet hazırlanıyor…",
 	"chat_trace_generic": "{tool} çalıştırılıyor…",
 	"chat_trace_state_waiting": "Onay bekliyor",
 	"chat_trace_state_approved": "Onaylandı",

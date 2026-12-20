@@ -316,6 +316,7 @@
 	"chat_trace_kb_delete": "Removing knowledge item…",
 	"chat_trace_kb_ingest": "Starting document ingestion…",
 	"chat_trace_web_search": "Searching the web…",
+	"chat_trace_render_ui": "Building visual brief…",
 	"chat_trace_generic": "Running {tool}…",
 	"chat_trace_state_waiting": "Awaiting approval",
 	"chat_trace_state_approved": "Approved",

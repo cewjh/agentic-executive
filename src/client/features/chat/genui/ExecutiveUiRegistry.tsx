@@ -1,8 +1,8 @@
 import type { Spec } from "@json-render/core";
 import { defineRegistry, JSONUIProvider, Renderer } from "@json-render/react";
 import { ArrowUpRight, CheckCircle, Info, Warning, WarningCircle } from "@phosphor-icons/react";
-import { createContext, useContext, useMemo } from "react";
-import { executiveUiCatalog } from "../../../../shared/genui-catalog";
+import { Component, createContext, type ReactNode, useContext, useMemo } from "react";
+import { executiveUiCatalog, normalizeExecutiveSpec } from "../../../../shared/genui-catalog";
 import { getBcp47 } from "../../../../shared/i18n/format";
 import { Badge, Button } from "../../../components/ui";
 import * as m from "../../../paraglide/messages.js";
@@ -221,34 +221,42 @@ function TaskItemRow({
 
 const { registry: executiveUiRegistry } = defineRegistry(executiveUiCatalog, {
 	components: {
-		Card: ({ props, children }) => (
-			<section
-				className="flex flex-col gap-3 rounded-[10px] border p-4"
-				style={{
-					backgroundColor: "var(--bg-surface)",
-					borderColor: "var(--border-hairline)",
-				}}
-			>
-				<div className="flex flex-col gap-0.5">
-					<h3
-						className="text-[14px] font-medium tracking-[-0.01em]"
-						style={{ color: "var(--ink-primary)" }}
-					>
-						{props.title}
-					</h3>
-					{props.subtitle && (
-						<p className="text-[12.5px]" style={{ color: "var(--ink-secondary)" }}>
-							{props.subtitle}
-						</p>
+		Card: ({ props, children }) => {
+			const title = typeof props?.title === "string" ? props.title : "";
+			const subtitle = typeof props?.subtitle === "string" ? props.subtitle : undefined;
+			return (
+				<section
+					className="flex flex-col gap-3 rounded-[10px] border p-4"
+					style={{
+						backgroundColor: "var(--bg-surface)",
+						borderColor: "var(--border-hairline)",
+					}}
+				>
+					{(title || subtitle) && (
+						<div className="flex flex-col gap-0.5">
+							{title && (
+								<h3
+									className="text-[14px] font-medium tracking-[-0.01em]"
+									style={{ color: "var(--ink-primary)" }}
+								>
+									{title}
+								</h3>
+							)}
+							{subtitle && (
+								<p className="text-[12.5px]" style={{ color: "var(--ink-secondary)" }}>
+									{subtitle}
+								</p>
+							)}
+						</div>
 					)}
-				</div>
-				<div className="flex flex-col gap-3">{children}</div>
-			</section>
-		),
+					<div className="flex flex-col gap-3">{children}</div>
+				</section>
+			);
+		},
 
 		Grid: ({ props, children }) => (
 			<div
-				className={`grid ${gridColumnsClass(props.columns)} ${props.gap === "sm" ? "gap-2" : "gap-3"}`}
+				className={`grid ${gridColumnsClass(props?.columns)} ${props?.gap === "sm" ? "gap-2" : "gap-3"}`}
 			>
 				{children}
 			</div>
@@ -256,39 +264,54 @@ const { registry: executiveUiRegistry } = defineRegistry(executiveUiCatalog, {
 
 		Stack: ({ props, children }) => (
 			<div
-				className={`flex ${props.direction === "horizontal" ? "flex-row flex-wrap items-stretch" : "flex-col"} ${props.gap === "sm" ? "gap-2" : "gap-3"}`}
+				className={`flex ${props?.direction === "horizontal" ? "flex-row flex-wrap items-stretch" : "flex-col"} ${props?.gap === "sm" ? "gap-2" : "gap-3"}`}
 			>
 				{children}
 			</div>
 		),
 
-		Metric: ({ props }) => (
-			<div
-				className="flex flex-col gap-1 rounded-[8px] border px-3 py-2.5"
-				style={{
-					backgroundColor: "var(--bg-canvas)",
-					borderColor: "var(--border-hairline)",
-				}}
-			>
-				<span className="text-[12px] font-medium" style={{ color: "var(--ink-secondary)" }}>
-					{props.label}
-				</span>
-				<span
-					className="font-mono text-[20px] font-medium leading-tight tabular-nums tracking-[-0.02em]"
-					style={{ color: metricValueColor(props.tone) }}
+		Metric: ({ props }) => {
+			const label = typeof props?.label === "string" ? props.label : "";
+			const value =
+				typeof props?.value === "string" || typeof props?.value === "number"
+					? String(props.value)
+					: "";
+			if (!label && !value) return null;
+			return (
+				<div
+					className="flex flex-col gap-1 rounded-[8px] border px-3 py-2.5"
+					style={{
+						backgroundColor: "var(--bg-canvas)",
+						borderColor: "var(--border-hairline)",
+					}}
 				>
-					{props.value}
-				</span>
-				{props.detail && (
-					<span className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
-						{props.detail}
-					</span>
-				)}
-			</div>
-		),
+					{label && (
+						<span className="text-[12px] font-medium" style={{ color: "var(--ink-secondary)" }}>
+							{label}
+						</span>
+					)}
+					{value && (
+						<span
+							className="font-mono text-[20px] font-medium leading-tight tabular-nums tracking-[-0.02em]"
+							style={{ color: metricValueColor(props?.tone) }}
+						>
+							{value}
+						</span>
+					)}
+					{typeof props?.detail === "string" && props.detail && (
+						<span className="text-[12px]" style={{ color: "var(--ink-muted)" }}>
+							{props.detail}
+						</span>
+					)}
+				</div>
+			);
+		},
 
 		BarChart: ({ props }) => {
-			const safeData = props.data.filter((d) => Number.isFinite(d.value));
+			const safeData = (Array.isArray(props?.data) ? props.data : []).filter(
+				(d) => d && typeof d.label === "string" && Number.isFinite(d.value),
+			);
+			if (safeData.length === 0) return null;
 			const keyedData = withUniqueKeys(safeData, (item) => `${item.label}:${item.value}`);
 			const maxValue = safeData.reduce((max, item) => Math.max(max, Math.max(0, item.value)), 0);
 			const totalValue = safeData.reduce((sum, item) => sum + Math.max(0, item.value), 0);
@@ -404,7 +427,10 @@ const { registry: executiveUiRegistry } = defineRegistry(executiveUiCatalog, {
 		},
 
 		DonutChart: ({ props }) => {
-			const safeData = props.data.filter((d) => Number.isFinite(d.value) && d.value >= 0);
+			const safeData = (Array.isArray(props?.data) ? props.data : []).filter(
+				(d) => d && typeof d.label === "string" && Number.isFinite(d.value) && d.value >= 0,
+			);
+			if (safeData.length === 0) return null;
 			const keyedData = withUniqueKeys(safeData, (item) => `${item.label}:${item.value}`);
 			const total = safeData.reduce((sum, item) => sum + item.value, 0);
 			const size = 152;
@@ -528,8 +554,11 @@ const { registry: executiveUiRegistry } = defineRegistry(executiveUiCatalog, {
 		},
 
 		DataTable: ({ props }) => {
-			const keyedColumns = withUniqueKeys(props.columns, (col) => col);
-			const keyedRows = withUniqueKeys(props.rows, (row) => row.join("|"));
+			const columns = Array.isArray(props?.columns) ? props.columns : [];
+			const rows = Array.isArray(props?.rows) ? props.rows : [];
+			if (columns.length === 0) return null;
+			const keyedColumns = withUniqueKeys(columns, (col) => String(col));
+			const keyedRows = withUniqueKeys(rows, (row) => (Array.isArray(row) ? row.join("|") : ""));
 
 			return (
 				<div className="flex flex-col gap-1.5">
@@ -575,7 +604,7 @@ const { registry: executiveUiRegistry } = defineRegistry(executiveUiCatalog, {
 												className="px-3 py-2 font-mono text-[12px] tabular-nums"
 												style={{ color: "var(--ink-primary)" }}
 											>
-												{row[colIdx] ?? ""}
+												{Array.isArray(row) ? (row[colIdx] ?? "") : ""}
 											</td>
 										))}
 									</tr>
@@ -588,6 +617,7 @@ const { registry: executiveUiRegistry } = defineRegistry(executiveUiCatalog, {
 		},
 
 		Callout: ({ props }) => {
+			if (typeof props?.message !== "string" || !props.message.trim()) return null;
 			const style = calloutStyles(props.tone);
 			const Icon = style.icon;
 			return (
@@ -623,19 +653,20 @@ const { registry: executiveUiRegistry } = defineRegistry(executiveUiCatalog, {
 		TaskItem: ({ props, emit, on }) => {
 			const { onInspectTask } = useContext(ExecutiveUiCallbacksContext);
 			const press = on("press");
+			if (typeof props?.taskKey !== "string" && typeof props?.title !== "string") return null;
 			return (
 				<TaskItemRow
-					taskId={props.taskId}
-					taskKey={props.taskKey}
-					title={props.title}
-					status={props.status}
+					taskId={typeof props.taskId === "string" ? props.taskId : ""}
+					taskKey={typeof props.taskKey === "string" ? props.taskKey : ""}
+					title={typeof props.title === "string" ? props.title : ""}
+					status={typeof props.status === "string" ? props.status : ""}
 					priority={props.priority}
 					note={props.note}
 					overdueDays={props.overdueDays}
 					onPress={() => {
 						if (press.bound) {
 							emit("press");
-						} else {
+						} else if (typeof props.taskId === "string" && props.taskId) {
 							onInspectTask(props.taskId);
 						}
 					}}
@@ -653,6 +684,29 @@ function UnknownComponentFallback() {
 	return null;
 }
 
+interface SpecErrorBoundaryProps {
+	children: ReactNode;
+}
+
+interface SpecErrorBoundaryState {
+	hasError: boolean;
+}
+
+class SpecErrorBoundary extends Component<SpecErrorBoundaryProps, SpecErrorBoundaryState> {
+	override state: SpecErrorBoundaryState = { hasError: false };
+
+	static getDerivedStateFromError(): SpecErrorBoundaryState {
+		return { hasError: true };
+	}
+
+	override render(): ReactNode {
+		if (this.state.hasError) {
+			return null;
+		}
+		return this.props.children;
+	}
+}
+
 export interface ExecutiveSpecSurfaceProps {
 	spec: Spec;
 	loading?: boolean;
@@ -666,6 +720,8 @@ export function ExecutiveSpecSurface({
 	onInspectTask,
 	onInspectMember,
 }: ExecutiveSpecSurfaceProps) {
+	const normalizedSpec = useMemo(() => normalizeExecutiveSpec(spec), [spec]);
+
 	const callbacks = useMemo(
 		() => ({ onInspectTask, onInspectMember }),
 		[onInspectTask, onInspectMember],
@@ -688,15 +744,17 @@ export function ExecutiveSpecSurface({
 	);
 
 	return (
-		<ExecutiveUiCallbacksContext.Provider value={callbacks}>
-			<JSONUIProvider registry={executiveUiRegistry} handlers={handlers}>
-				<Renderer
-					spec={spec}
-					registry={executiveUiRegistry}
-					loading={loading}
-					fallback={UnknownComponentFallback}
-				/>
-			</JSONUIProvider>
-		</ExecutiveUiCallbacksContext.Provider>
+		<SpecErrorBoundary>
+			<ExecutiveUiCallbacksContext.Provider value={callbacks}>
+				<JSONUIProvider registry={executiveUiRegistry} handlers={handlers}>
+					<Renderer
+						spec={normalizedSpec}
+						registry={executiveUiRegistry}
+						loading={loading}
+						fallback={UnknownComponentFallback}
+					/>
+				</JSONUIProvider>
+			</ExecutiveUiCallbacksContext.Provider>
+		</SpecErrorBoundary>
 	);
 }

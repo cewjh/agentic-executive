@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MessageList } from "../../src/client/features/chat/MessageList";
 import { LocaleProvider } from "../../src/client/providers/LocaleProvider";
+import { compileRenderUiSpec } from "../../src/shared/genui-catalog";
 import type { MemberWorkload, TaskWithDerived, User } from "../../src/shared/types";
 
 const noop = () => {};
@@ -261,5 +262,61 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 		const htmlWithSpec = renderMessages([withSpec]);
 		expect(htmlWithSpec).toContain("Custom Workload Chart");
 		expect(htmlWithSpec).not.toContain("Deniz Kaya");
+	});
+
+	it("renders schema-enforced render_ui tool output without unsolicited cards or duplicate workload card", () => {
+		const compiledSpec = compileRenderUiSpec({
+			title: "Structured Workload Brief",
+			metrics: [{ label: "Overloaded", value: "1", tone: "danger" }],
+			barCharts: [
+				{
+					title: "Team Utilization",
+					unit: "%",
+					data: [{ label: "Deniz", value: 115, tone: "danger" }],
+				},
+			],
+		});
+
+		const msg = {
+			id: "m-render-ui",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_search",
+					toolCallId: "call-ws",
+					state: "output-available",
+					input: {},
+					output: { tasks: sampleTasks, users: [] },
+				},
+				{
+					type: "tool-workspace_get_member_workload",
+					toolCallId: "call-wl",
+					state: "output-available",
+					input: {},
+					output: { members: [sampleWorkloadMember] },
+				},
+				{
+					type: "tool-render_ui",
+					toolCallId: "call-ui",
+					state: "output-available",
+					input: { title: "Structured Workload Brief" },
+					output: { ok: true, rendered: true, spec: compiledSpec },
+				},
+				{
+					type: "text",
+					text: "Deniz is overloaded at 115%.",
+					state: "done",
+				},
+			],
+		} as unknown as UIMessage;
+
+		const html = renderMessages([msg]);
+		expect(html).toContain('aria-expanded="false"');
+		expect(html).toContain("Structured Workload Brief");
+		expect(html).toContain("Team Utilization");
+		expect(html).toContain("Deniz is overloaded at 115%.");
+		expect(html).not.toContain("API Auth Migration");
+		// Static TeamWorkloadCard is suppressed when render_ui renders the visual brief
+		expect(html).not.toContain("Deniz Kaya");
 	});
 });

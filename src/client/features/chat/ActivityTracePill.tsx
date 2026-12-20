@@ -47,6 +47,8 @@ export function traceLabelForTool(toolName: string): string {
 			return m.chat_trace_kb_ingest();
 		case "web_search":
 			return m.chat_trace_web_search();
+		case "render_ui":
+			return m.chat_trace_render_ui();
 		default:
 			return m.chat_trace_generic({ tool: toolName });
 	}

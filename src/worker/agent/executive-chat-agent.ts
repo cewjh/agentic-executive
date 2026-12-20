@@ -18,6 +18,7 @@ import { createWorkerTelemetry } from "../observability/langfuse";
 import { hydrateLatestTurnR2Attachments, stripHistoricalBase64Payloads } from "./history-hygiene";
 import { evaluateToolHitlPolicy } from "./hitl-policy";
 import { buildSystemPrompt, prepareAgentStep } from "./prompts";
+import { createRenderUiTool } from "./tools/ui-tools";
 
 /**
  * Durable ExecutiveChatAgent Durable Object (Plan 006).
@@ -133,7 +134,10 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 							model,
 							system,
 							messages: modelMessages,
-							tools,
+							tools: {
+								...tools,
+								render_ui: createRenderUiTool(locale, replyLanguageMode),
+							},
 							toolChoice: "auto",
 							maxOutputTokens: 2048,
 							stopWhen: stepCountIs(MAX_AGENT_STEPS),
