@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
+import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
 import type {
 	DeleteUserPreview,
 	PluginSummary,
@@ -33,6 +34,7 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<{ status: n
 describe("Plugins registry & Workspace Hub API", () => {
 	beforeAll(async () => {
 		await execStatements(env.DB, schemaSql);
+		await execStatements(env.DB, migration0002Sql);
 	});
 
 	beforeEach(async () => {

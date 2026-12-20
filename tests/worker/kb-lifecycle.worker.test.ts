@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
+import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
 import { EMBEDDING_DIMENSIONS } from "../../src/shared/constants";
 import { hybridSearchKnowledge } from "../../src/worker/kb/retrieval";
 import {
@@ -80,6 +81,7 @@ function makeFakeAi() {
 describe("Knowledge Hub R2, FTS5, conflict & zero-zombie lifecycle", () => {
 	beforeAll(async () => {
 		await execStatements(env.DB, schemaSql);
+		await execStatements(env.DB, migration0002Sql);
 	});
 
 	beforeEach(async () => {

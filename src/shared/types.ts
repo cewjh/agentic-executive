@@ -144,6 +144,7 @@ export interface KbDocument {
 	docFamilyId: string;
 	versionOrdinal: number;
 	title: string;
+	summary: string | null;
 	filename: string;
 	mimeType: string;
 	sizeBytes: number;

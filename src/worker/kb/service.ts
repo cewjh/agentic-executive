@@ -126,6 +126,7 @@ interface KbDocumentRow {
 	doc_family_id: string;
 	version_ordinal: number;
 	title: string;
+	summary: string | null;
 	filename: string;
 	mime_type: string;
 	size_bytes: number;
@@ -171,6 +172,7 @@ function mapDocument(row: KbDocumentRow): KbDocument {
 		docFamilyId: row.doc_family_id,
 		versionOrdinal: row.version_ordinal,
 		title: row.title,
+		summary: row.summary ?? null,
 		filename: row.filename,
 		mimeType: row.mime_type,
 		sizeBytes: row.size_bytes,
@@ -244,7 +246,7 @@ export async function listDocuments(
 	const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
 	const res = await db
 		.prepare(
-			`SELECT id, doc_family_id, version_ordinal, title, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
+			`SELECT id, doc_family_id, version_ordinal, title, summary, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
 			 FROM kb_documents
 			 ${where}
 			 ORDER BY updated_at DESC
@@ -269,7 +271,7 @@ export async function getDocumentWithChunks(
 ): Promise<{ document: KbDocument; chunks: KbDocumentChunk[] } | null> {
 	const docRow = await db
 		.prepare(
-			`SELECT id, doc_family_id, version_ordinal, title, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
+			`SELECT id, doc_family_id, version_ordinal, title, summary, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
 			 FROM kb_documents WHERE id = ?`,
 		)
 		.bind(documentId)
@@ -296,7 +298,7 @@ export async function getDocumentFile(
 ): Promise<{ document: KbDocument; object: R2ObjectBody } | null> {
 	const row = await deps.db
 		.prepare(
-			`SELECT id, doc_family_id, version_ordinal, title, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
+			`SELECT id, doc_family_id, version_ordinal, title, summary, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
 			 FROM kb_documents WHERE id = ?`,
 		)
 		.bind(documentId)
@@ -326,7 +328,7 @@ export async function createDocumentUpload(
 	const contentHash = await sha256BytesHex(input.bytes);
 	const dup = await deps.db
 		.prepare(
-			`SELECT id, doc_family_id, version_ordinal, title, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
+			`SELECT id, doc_family_id, version_ordinal, title, summary, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
 			 FROM kb_documents WHERE content_hash = ? AND status IN ('active', 'indexing') LIMIT 1`,
 		)
 		.bind(contentHash)
@@ -408,6 +410,7 @@ export async function createDocumentUpload(
 		docFamilyId,
 		versionOrdinal,
 		title,
+		summary: null,
 		filename: safeName,
 		mimeType: input.mimeType || "application/octet-stream",
 		sizeBytes: input.bytes.byteLength,
@@ -431,7 +434,7 @@ export async function deleteDocument(
 ): Promise<{ document: KbDocument; auditId: string; deletedChunkCount: number }> {
 	const existing = await deps.db
 		.prepare(
-			`SELECT id, doc_family_id, version_ordinal, title, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
+			`SELECT id, doc_family_id, version_ordinal, title, summary, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
 			 FROM kb_documents WHERE id = ?`,
 		)
 		.bind(documentId)

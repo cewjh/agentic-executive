@@ -3,6 +3,7 @@ import type { AppEnv } from "../env";
 import { chunkMarkdown } from "../kb/chunker";
 import { embedDocumentChunks } from "../kb/embeddings";
 import { deleteByIdsBatched, isPlainTextExtension } from "../kb/service";
+import { generateDocumentSummary } from "../kb/summarizer";
 
 export interface KbIngestPayload {
 	documentId: string;
@@ -50,6 +51,18 @@ export class KnowledgeIngestWorkflow extends WorkflowEntrypoint<AppEnv, KbIngest
 					targetTokens: 450,
 					maxTokens: 600,
 					overlapTokens: 60,
+				});
+			});
+
+			const summary = await step.do("summarize-document", async () => {
+				const headings = chunks
+					.map((c) => c.heading)
+					.filter((h): h is string => Boolean(h?.trim()));
+				return generateDocumentSummary(this.env, {
+					title,
+					markdown,
+					headings,
+					locale: event.payload.locale,
 				});
 			});
 
@@ -117,9 +130,9 @@ export class KnowledgeIngestWorkflow extends WorkflowEntrypoint<AppEnv, KbIngest
 			const finalized = await step.do("finalize-document", async () => {
 				const ts = new Date().toISOString();
 				const res = await this.env.DB.prepare(
-					"UPDATE kb_documents SET status = 'active', chunk_count = ?, error_code = NULL, updated_at = ? WHERE id = ? AND status = 'indexing'",
+					"UPDATE kb_documents SET status = 'active', chunk_count = ?, summary = ?, error_code = NULL, updated_at = ? WHERE id = ? AND status = 'indexing'",
 				)
-					.bind(totalChunks, ts, documentId)
+					.bind(totalChunks, summary, ts, documentId)
 					.run();
 
 				if (res.meta.changes === 0) {

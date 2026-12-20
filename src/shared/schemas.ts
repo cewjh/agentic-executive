@@ -77,6 +77,7 @@ export const KbDocumentSchema = z.object({
 	docFamilyId: z.string().min(1),
 	versionOrdinal: z.number().int().positive(),
 	title: z.string().min(1),
+	summary: z.string().nullable(),
 	filename: z.string().min(1),
 	mimeType: z.string().min(1),
 	sizeBytes: z.number().int().nonnegative(),

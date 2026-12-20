@@ -4,6 +4,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
+import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
 import { getEnabledPluginTools, setPluginEnabled } from "../../src/plugins/registry";
 import { evaluateToolHitlPolicy } from "../../src/worker/agent/hitl-policy";
 import { prepareAgentStep } from "../../src/worker/agent/prompts";
@@ -26,6 +27,7 @@ async function execStatements(db: D1Database, sql: string) {
 describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () => {
 	beforeAll(async () => {
 		await execStatements(env.DB, schemaSql);
+		await execStatements(env.DB, migration0002Sql);
 	});
 
 	beforeEach(async () => {
