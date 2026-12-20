@@ -9,6 +9,7 @@
 - **Typecheck / Lint:** `npm run typecheck && npm run lint` *(Biome `noRestrictedImports` enforces module boundaries)*
 - **Test (Tier 1 fast):** `npm test` *(`Vitest 5` + `@cloudflare/vitest-plugin@^1.13.0`; `test:unit` / `test:worker`)*
 - **Build:** `npm run build` *(`vite build`)*
+- **Deploy / CI-CD:** Pushing to `main` automatically runs `verify` (`verify:fast` + `build`) and `deploy` (remote D1 migrations + `cloudflare/wrangler-action@v4`) via [`.github/workflows/ci.yml`](./.github/workflows/ci.yml). Do **not** run manual `wrangler deploy` after pushing to `main` unless troubleshooting or explicitly requested.
 - **Full Verify (required before commit/PR):** `npm run verify:fast`
 - **Local DB:** `npm run db:migrate:local && npm run db:seed:local`
 - **Types:** `npm run cf-typegen` *(`wrangler types`)*
@@ -47,6 +48,7 @@
 ## 5. Git, Testing & Safety Rules
 - **Conventional Commits** (`feat(scope): ...`, `fix(scope): ...`, `docs(scope): ...`, `chore(scope): ...`). One logical change per commit.
 - Hooks live in `.githooks/` (LF endings enforced by `.gitattributes`). **Never pass `--no-verify`** to `git commit` or `git push`.
+- Pushing to `main` triggers automatic production CD (remote D1 migrations + Worker deploy via `.github/workflows/ci.yml`).
 - Run Tier-1 verification after the final edit; never claim tests pass without observed output, and never lower test/eval thresholds or skip failing tests to force green CI.
 - Secrets (`.env*`, `.dev.vars`), local SQLite/Langfuse files, and build outputs belong in `.gitignore` paths only.
 

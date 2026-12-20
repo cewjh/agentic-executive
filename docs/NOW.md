@@ -11,13 +11,13 @@
 5. **Plan 007 (Done):** [`007-observability-evals-and-live-ship.md`](./plans/archive/007-observability-evals-and-live-ship.md) — Langfuse JS v6 (`BasicTracerProvider`, ZDR suppression, `mediaUploadEnabled: false`, `turnAttributes`), pure-TS golden evals (`30/30`), live Playwright + `axe-core` WCAG AA (`6/6`), final deploy & Blind Auditor `PASS`.
 
 ## Verified v1 Baselines
-- `verify:fast`: `14/14` test files (`48/48` tests), Biome `123` files / `0` errors/warnings.
+- `verify:fast`: `17/17` test files (`61/61` tests), Biome `128` files / `0` errors/warnings.
 - `eval:experiment`: `30/30` (`deterministic=1`, `zero_zombie=1`, `paired_security=1`).
 - Live E2E (`workers.dev`): `6/6` passed (`20.4s`), `0` console/HTTP `>=400` errors, `0` critical/serious `axe-core` WCAG AA violations (Light & Dark).
 
-## Optional Secrets to Activate Live LLM, Tracing & Auto-CD
-- **Worker secrets (`wrangler secret put`):** `GEMINI_API_KEY`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`, `WEB_SEARCH_API_KEY`.
-- **GitHub repo secrets:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` (enables auto-CD on `main`).
+## Active Secrets & Auto-CD
+- **GitHub Actions Auto-CD (Active on `main`):** `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are configured — every push to `main` runs `verify` → remote D1 migrations → `cloudflare/wrangler-action@v4` deploy via [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). No manual `wrangler deploy` needed.
+- **Worker secrets:** Live LLM (`GEMINI_API_KEY`) and Langfuse tracing (`LANGFUSE_*`) are active; `WEB_SEARCH_API_KEY` remains optional for Web Research.
 
 ## Standing Context (Read Only When Needed)
 - Architecture: [`docs/ARCHITECTURE.md`](./ARCHITECTURE.md) · Design & i18n: [`docs/DESIGN.md`](./DESIGN.md) · Invariants: [`docs/INVARIANTS.md`](./INVARIANTS.md) · Rules: [`AGENTS.md`](../AGENTS.md)
