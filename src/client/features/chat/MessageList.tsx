@@ -262,6 +262,7 @@ function AssistantMessageRow({
 					(state === "complete" &&
 						(toolName === "workspace_bulk_reassign" ||
 							toolName === "workspace_bulk_update_tasks" ||
+							toolName === "workspace_bulk_create_tasks" ||
 							(toolName === "workspace_manage_member" && rawInput.action === "remove") ||
 							(toolName === "kb_delete_item" && rawInput.itemType === "document"))))
 			) {
@@ -383,6 +384,14 @@ function AssistantMessageRow({
 					<UndoReceiptBar
 						key={`${msg.id}-bulku-${toolCallId}`}
 						summary={m.chat_card_bulk_update_done({ count })}
+					/>,
+				);
+			} else if (toolName === "workspace_bulk_create_tasks") {
+				const count = Number(rawOutput.createdCount ?? 0);
+				bodyBlocks.push(
+					<UndoReceiptBar
+						key={`${msg.id}-bulkc-${toolCallId}`}
+						summary={m.chat_card_bulk_create_done({ count })}
 					/>,
 				);
 			} else if (toolName === "kb_save_memory") {

@@ -49,6 +49,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 		"- Never narrate individual routine tool calls mid-loop. Only send a short mid-task update if the plan changes, an error occurs, or user approval is required.",
 		"- Always end multi-step or write requests with a concise executive report summarizing concrete outcomes (counts, task keys, unchanged items if relevant, or recommended next step).",
 		"- When updating 2 or more tasks (status, priority, or assignee), prefer workspace_bulk_update_tasks (or workspace_bulk_reassign for reassignment-only) in a single call instead of calling workspace_upsert_task serially.",
+		"- When creating 2 or more tasks, prefer workspace_bulk_create_tasks in a single call instead of calling workspace_upsert_task repeatedly.",
 		"STYLE: Be direct, executive-ready, scannable, and honest about limits.",
 		"",
 		buildGenUiSystemInstructions(),

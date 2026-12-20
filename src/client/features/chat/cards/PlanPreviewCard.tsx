@@ -64,7 +64,27 @@ export function PlanPreviewCard({
 		: [];
 	const isBulkReassign = toolName === "workspace_bulk_reassign";
 	const isBulkUpdate = toolName === "workspace_bulk_update_tasks";
+	const isBulkCreate = toolName === "workspace_bulk_create_tasks";
 	const isBulk = isBulkReassign || isBulkUpdate;
+
+	const rawCreateTasks = isBulkCreate && Array.isArray(rawInput.tasks) ? rawInput.tasks : [];
+	const titleCounts = new Map<string, number>();
+	const createItems = rawCreateTasks
+		.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+		.map((item) => {
+			const title = typeof item.title === "string" ? item.title : "—";
+			const occurrence = (titleCounts.get(title) ?? 0) + 1;
+			titleCounts.set(title, occurrence);
+			return {
+				rowKey: `${title}#${occurrence}`,
+				title,
+				priority: typeof item.priority === "string" ? item.priority : undefined,
+				status: typeof item.status === "string" ? item.status : undefined,
+				assigneeId: typeof item.assigneeId === "string" ? item.assigneeId : null,
+				hasAssignee: "assigneeId" in item && item.assigneeId !== undefined,
+				estimatedHours: typeof item.estimatedHours === "number" ? item.estimatedHours : undefined,
+			};
+		});
 
 	const toAssigneeId = typeof rawInput.toAssigneeId === "string" ? rawInput.toAssigneeId : null;
 	const hasAssigneeUpdate =
@@ -122,26 +142,62 @@ export function PlanPreviewCard({
 						style={{ color: "var(--status-warn)", flexShrink: 0 }}
 					/>
 					<h4 className="text-[14px] font-medium" style={{ color: "var(--ink-primary)" }}>
-						{isBulkUpdate
-							? m.chat_hitl_bulk_update_title()
-							: isBulkReassign
-								? m.chat_hitl_bulk_title()
-								: m.chat_hitl_unknown_title()}
+						{isBulkCreate
+							? m.chat_hitl_bulk_create_title()
+							: isBulkUpdate
+								? m.chat_hitl_bulk_update_title()
+								: isBulkReassign
+									? m.chat_hitl_bulk_title()
+									: m.chat_hitl_unknown_title()}
 					</h4>
 				</div>
 				<Badge tone="warn">{m.chat_hitl_tier2_badge()}</Badge>
 			</div>
 
 			<p className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
-				{isBulkUpdate
-					? m.chat_hitl_bulk_update_summary({
-							count: taskIds.length,
-							changes: changesSummary || "—",
-						})
-					: isBulkReassign
-						? m.chat_hitl_bulk_summary({ count: taskIds.length, target: targetLabel })
-						: m.chat_hitl_unknown_summary({ tool: String(payload?.params?.toolName ?? toolName) })}
+				{isBulkCreate
+					? m.chat_hitl_bulk_create_summary({ count: createItems.length })
+					: isBulkUpdate
+						? m.chat_hitl_bulk_update_summary({
+								count: taskIds.length,
+								changes: changesSummary || "—",
+							})
+						: isBulkReassign
+							? m.chat_hitl_bulk_summary({ count: taskIds.length, target: targetLabel })
+							: m.chat_hitl_unknown_summary({
+									tool: String(payload?.params?.toolName ?? toolName),
+								})}
 			</p>
+
+			{isBulkCreate && createItems.length > 0 && (
+				<ul
+					className="flex flex-col gap-1 rounded-[8px] border p-2.5 text-[12.5px]"
+					style={{
+						backgroundColor: "var(--bg-canvas)",
+						borderColor: "var(--border-hairline)",
+					}}
+				>
+					{createItems.map((item) => {
+						const metaParts: string[] = [];
+						if (item.priority) metaParts.push(formatPriorityLabel(item.priority));
+						if (item.status) metaParts.push(formatStatusLabel(item.status));
+						if (item.hasAssignee) metaParts.push(resolveUserLabel(item.assigneeId));
+						if (item.estimatedHours !== undefined) metaParts.push(`${item.estimatedHours}h`);
+						return (
+							<li key={item.rowKey} className="flex flex-wrap items-center justify-between gap-2">
+								<span className="truncate" style={{ color: "var(--ink-primary)" }}>
+									{item.title}
+								</span>
+								{metaParts.length > 0 && (
+									<span className="shrink-0 text-[12px]" style={{ color: "var(--ink-muted)" }}>
+										{metaParts.join(" · ")}
+									</span>
+								)}
+							</li>
+						);
+					})}
+				</ul>
+			)}
 
 			{isBulk && taskIds.length > 0 && (
 				<ul

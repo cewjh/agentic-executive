@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
 import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
+import migration0003Sql from "../../migrations/0003_task_key_counter.sql?raw";
 import { computeMemberWorkload, getTodayUtcISO } from "../../src/shared/workload";
 import { seedDemoData } from "../../src/worker/db/seed";
 
@@ -23,6 +24,7 @@ describe("Worker health endpoint & D1 schema/seed", () => {
 	beforeAll(async () => {
 		await execStatements(env.DB, schemaSql);
 		await execStatements(env.DB, migration0002Sql);
+		await execStatements(env.DB, migration0003Sql);
 	});
 
 	beforeEach(async () => {
@@ -36,6 +38,7 @@ describe("Worker health endpoint & D1 schema/seed", () => {
 			env.DB.prepare("DELETE FROM tasks"),
 			env.DB.prepare("DELETE FROM users"),
 			env.DB.prepare("DELETE FROM installed_plugins"),
+			env.DB.prepare("DELETE FROM counters"),
 		]);
 	});
 

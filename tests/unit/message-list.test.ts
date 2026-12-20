@@ -319,4 +319,57 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 		// Static TeamWorkloadCard is suppressed when render_ui renders the visual brief
 		expect(html).not.toContain("Deniz Kaya");
 	});
+
+	it("renders PlanPreviewCard for workspace_bulk_create_tasks approval and UndoReceiptBar on completion", () => {
+		const approvalMsg = {
+			id: "m-bulkc-wait",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_bulk_create_tasks",
+					toolCallId: "call-bc-1",
+					state: "approval-requested",
+					input: {
+						tasks: [
+							{ title: "Draft Q1 Roadmap", priority: "p1", status: "todo" },
+							{ title: "Rotate Webhook Secret", priority: "p0", estimatedHours: 6 },
+						],
+					},
+					approval: {
+						id: "ap-bc-1",
+						reason: JSON.stringify({
+							tier: 2,
+							code: "hitl_bulk_create_plan",
+							params: { count: 2 },
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+
+		const approvalHtml = renderMessages([approvalMsg]);
+		expect(approvalHtml).toContain("Draft Q1 Roadmap");
+		expect(approvalHtml).toContain("Rotate Webhook Secret");
+		expect(approvalHtml).toContain("Review bulk task creation");
+		expect(approvalHtml).toContain("Create 2 new task(s).");
+
+		const doneMsg = {
+			id: "m-bulkc-done",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_bulk_create_tasks",
+					toolCallId: "call-bc-2",
+					state: "output-available",
+					input: {
+						tasks: [{ title: "Draft Q1 Roadmap" }, { title: "Rotate Webhook Secret" }],
+					},
+					output: { createdCount: 2, tasks: [], auditIds: ["a1", "a2"] },
+				},
+			],
+		} as unknown as UIMessage;
+
+		const doneHtml = renderMessages([doneMsg]);
+		expect(doneHtml).toContain("Created 2 task(s)");
+	});
 });

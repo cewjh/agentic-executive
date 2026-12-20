@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
 import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
+import migration0003Sql from "../../migrations/0003_task_key_counter.sql?raw";
 import type {
 	DeleteUserPreview,
 	PluginSummary,
@@ -10,6 +11,7 @@ import type {
 	WorkloadResponse,
 } from "../../src/shared/types";
 import { seedDemoData } from "../../src/worker/db/seed";
+import { createTasksBulk, type WorkspaceServiceError } from "../../src/worker/workspace/service";
 
 async function execStatements(db: D1Database, sql: string) {
 	const cleaned = sql
@@ -35,6 +37,7 @@ describe("Plugins registry & Workspace Hub API", () => {
 	beforeAll(async () => {
 		await execStatements(env.DB, schemaSql);
 		await execStatements(env.DB, migration0002Sql);
+		await execStatements(env.DB, migration0003Sql);
 	});
 
 	beforeEach(async () => {
@@ -48,6 +51,7 @@ describe("Plugins registry & Workspace Hub API", () => {
 			env.DB.prepare("DELETE FROM tasks"),
 			env.DB.prepare("DELETE FROM users"),
 			env.DB.prepare("DELETE FROM installed_plugins"),
+			env.DB.prepare("DELETE FROM counters"),
 		]);
 		await seedDemoData(env.DB);
 	});
@@ -250,5 +254,150 @@ describe("Plugins registry & Workspace Hub API", () => {
 		});
 		expect(seedGuard.status).toBe(403);
 		expect(seedGuard.body.error).toBe("seed_forbidden_in_nonempty_prod");
+	});
+
+	it("allocates unique sequential TSK-* keys under 8 concurrent POST /api/workspace/tasks requests", async () => {
+		const responses = await Promise.all(
+			Array.from({ length: 8 }, (_, idx) =>
+				apiJson<{ task: TaskWithDerived; auditId: string }>("/api/workspace/tasks", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						title: `Concurrent task ${idx + 1}`,
+						priority: "p2",
+						status: "todo",
+					}),
+				}),
+			),
+		);
+
+		expect(responses.every((r) => r.status === 201)).toBe(true);
+		const keys = responses.map((r) => r.body.task.key);
+		expect(new Set(keys).size).toBe(8);
+		expect(keys.every((k) => /^TSK-\d+$/.test(k))).toBe(true);
+
+		const nums = keys.map((k) => Number(k.slice(4))).sort((a, b) => a - b);
+		for (let i = 1; i < nums.length; i++) {
+			expect(nums[i]).toBe((nums[i - 1] ?? 0) + 1);
+		}
+
+		const list = await apiJson<{ tasks: TaskWithDerived[] }>("/api/workspace/tasks");
+		for (const key of keys) {
+			expect(list.body.tasks.some((t) => t.key === key)).toBe(true);
+		}
+	});
+
+	it("recovers cleanly when auto-allocated key collides while still rejecting duplicate explicit keys", async () => {
+		const ts = new Date().toISOString();
+		// Counter table was cleared in beforeEach, so the first auto-allocation yields TSK-101.
+		await env.DB.prepare(
+			`INSERT INTO tasks (id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
+			 VALUES ('t-collision', 'TSK-101', 'Pre-existing key', '', 'todo', 'p2', NULL, 2, NULL, 'active', ?, ?)`,
+		)
+			.bind(ts, ts)
+			.run();
+
+		const created = await apiJson<{ task: TaskWithDerived }>("/api/workspace/tasks", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "Should recover past TSK-101" }),
+		});
+		expect(created.status).toBe(201);
+		expect(created.body.task.key).not.toBe("TSK-101");
+		expect(created.body.task.key).toMatch(/^TSK-\d+$/);
+
+		const dupExplicit = await apiJson<{ ok: false; error: string }>("/api/workspace/tasks", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ key: "TSK-101", title: "Explicit duplicate" }),
+		});
+		expect(dupExplicit.status).toBe(409);
+		expect(dupExplicit.body.error).toBe("key_already_exists");
+	});
+
+	it("creates multiple tasks atomically via createTasksBulk and rolls back cleanly on invalid assignee", async () => {
+		const beforeRows = await env.DB.prepare("SELECT COUNT(*) AS count FROM tasks").first<{
+			count: number;
+		}>();
+		const beforeAudits = await env.DB.prepare("SELECT COUNT(*) AS count FROM audit_actions").first<{
+			count: number;
+		}>();
+
+		const bulk = await createTasksBulk(env.DB, [
+			{
+				title: "Bulk Alpha",
+				description: "",
+				status: "todo",
+				priority: "p1",
+				assigneeId: "u-mert",
+				estimatedHours: 4,
+				dueDate: null,
+			},
+			{
+				title: "Bulk Beta",
+				description: "",
+				status: "backlog",
+				priority: "p2",
+				assigneeId: null,
+				estimatedHours: 2,
+				dueDate: null,
+			},
+			{
+				title: "Bulk Gamma",
+				description: "",
+				status: "in_progress",
+				priority: "p0",
+				assigneeId: "u-elif",
+				estimatedHours: 8,
+				dueDate: null,
+			},
+		]);
+
+		expect(bulk.createdCount).toBe(3);
+		expect(bulk.tasks).toHaveLength(3);
+		expect(bulk.auditIds).toHaveLength(3);
+		const nums = bulk.tasks.map((t) => Number(t.key.slice(4)));
+		expect(nums).toEqual([nums[0], (nums[0] ?? 0) + 1, (nums[0] ?? 0) + 2]);
+
+		const midAudits = await env.DB.prepare("SELECT COUNT(*) AS count FROM audit_actions").first<{
+			count: number;
+		}>();
+		expect(midAudits?.count).toBe((beforeAudits?.count ?? 0) + 3);
+
+		// Invalid assignee fails before inserting any row
+		const countBeforeFail = await env.DB.prepare("SELECT COUNT(*) AS count FROM tasks").first<{
+			count: number;
+		}>();
+		await expect(
+			createTasksBulk(env.DB, [
+				{
+					title: "Valid inside bad batch",
+					description: "",
+					status: "todo",
+					priority: "p2",
+					assigneeId: "u-mert",
+					estimatedHours: 2,
+					dueDate: null,
+				},
+				{
+					title: "Bad assignee",
+					description: "",
+					status: "todo",
+					priority: "p2",
+					assigneeId: "u-does-not-exist",
+					estimatedHours: 2,
+					dueDate: null,
+				},
+			]),
+		).rejects.toMatchObject<Partial<WorkspaceServiceError>>({
+			status: 400,
+			code: "invalid_assignee",
+		});
+
+		const countAfterFail = await env.DB.prepare("SELECT COUNT(*) AS count FROM tasks").first<{
+			count: number;
+		}>();
+		expect(countAfterFail?.count).toBe(countBeforeFail?.count);
+		expect(countAfterFail?.count).toBe((beforeRows?.count ?? 0) + 3);
 	});
 });

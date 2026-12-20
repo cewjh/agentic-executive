@@ -35,6 +35,8 @@ export function traceLabelForTool(toolName: string): string {
 			return m.chat_trace_workspace_bulk();
 		case "workspace_bulk_update_tasks":
 			return m.chat_trace_workspace_bulk_update();
+		case "workspace_bulk_create_tasks":
+			return m.chat_trace_workspace_bulk_create();
 		case "workspace_delete_preview":
 			return m.chat_trace_workspace_preview();
 		case "kb_search":

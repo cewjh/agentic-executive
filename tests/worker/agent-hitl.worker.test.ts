@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
 import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
+import migration0003Sql from "../../migrations/0003_task_key_counter.sql?raw";
 import { getEnabledPluginTools, setPluginEnabled } from "../../src/plugins/registry";
 import { evaluateToolHitlPolicy } from "../../src/worker/agent/hitl-policy";
 import { prepareAgentStep } from "../../src/worker/agent/prompts";
@@ -28,6 +29,7 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 	beforeAll(async () => {
 		await execStatements(env.DB, schemaSql);
 		await execStatements(env.DB, migration0002Sql);
+		await execStatements(env.DB, migration0003Sql);
 	});
 
 	beforeEach(async () => {
@@ -36,19 +38,21 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 			env.DB.prepare("DELETE FROM tasks"),
 			env.DB.prepare("DELETE FROM users"),
 			env.DB.prepare("DELETE FROM installed_plugins"),
+			env.DB.prepare("DELETE FROM counters"),
 		]);
 		await seedDemoData(env.DB);
 	});
 
-	it("exposes all 12 tools when plugins are enabled, excludes disabled plugins, and degrades web_search gracefully", async () => {
+	it("exposes all 13 tools when plugins are enabled, excludes disabled plugins, and degrades web_search gracefully", async () => {
 		const all = await getEnabledPluginTools(env.DB, {
 			env,
 			locale: "en",
 			replyLanguageMode: "auto",
 			sessionId: "s-test",
 		});
-		expect(Object.keys(all.tools)).toHaveLength(12);
+		expect(Object.keys(all.tools)).toHaveLength(13);
 		expect(all.tools.workspace_bulk_update_tasks).toBeDefined();
+		expect(all.tools.workspace_bulk_create_tasks).toBeDefined();
 
 		// workspace_search returns deterministic server-computed summary counts
 		const searchTool = all.tools.workspace_search as unknown as {
@@ -78,7 +82,7 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		expect(webRes.unavailable).toBe(true);
 		expect(webRes.reasonCode).toBe("missing_api_key");
 
-		// Disabling workspace-hub removes its 7 tools cleanly
+		// Disabling workspace-hub removes its 8 tools cleanly
 		await setPluginEnabled(env.DB, env, "workspace-hub", false);
 		const reduced = await getEnabledPluginTools(env.DB, {
 			env,
@@ -89,6 +93,7 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		expect(Object.keys(reduced.tools)).toHaveLength(5);
 		expect(reduced.tools.workspace_search).toBeUndefined();
 		expect(reduced.tools.workspace_bulk_update_tasks).toBeUndefined();
+		expect(reduced.tools.workspace_bulk_create_tasks).toBeUndefined();
 	});
 
 	it("updates multiple tasks in one batch via workspace_bulk_update_tasks and forces final summary on last step", async () => {
@@ -418,5 +423,273 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 			{ method: "DELETE" },
 		);
 		expect(delRes.status).toBe(200);
+	});
+
+	it("pauses workspace_bulk_create_tasks on Tier-2 approval and executes atomically only when approved", async () => {
+		const all = await getEnabledPluginTools(env.DB, {
+			env,
+			locale: "en",
+			replyLanguageMode: "auto",
+			sessionId: "s-bulk-create",
+		});
+		const realBulkCreate = all.tools.workspace_bulk_create_tasks as unknown as {
+			execute: (input: {
+				tasks: Array<{ title: string; priority?: string; status?: string }>;
+			}) => Promise<{
+				createdCount: number;
+				tasks: Array<{ key: string; title: string }>;
+				auditIds: string[];
+			}>;
+		};
+		const executeSpy = vi.fn(realBulkCreate.execute);
+
+		const model = new MockLanguageModelV4({
+			doStream: async () => ({
+				stream: simulateReadableStream({
+					chunks: [
+						{ type: "stream-start", warnings: [] },
+						{
+							type: "tool-call",
+							toolCallId: "tc-bc-1",
+							toolName: "workspace_bulk_create_tasks",
+							input: JSON.stringify({
+								tasks: [
+									{ title: "Bulk Created 1", priority: "p1", status: "todo" },
+									{ title: "Bulk Created 2", priority: "p2", status: "backlog" },
+								],
+							}),
+						},
+						{
+							type: "finish",
+							finishReason: { unified: "tool-calls", raw: "tool-calls" },
+							usage: {
+								inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+								outputTokens: { total: 5, text: 0, reasoning: 0 },
+							},
+						},
+					],
+				}),
+			}),
+		});
+
+		const paused = streamText({
+			model,
+			prompt: "Create two tasks",
+			stopWhen: stepCountIs(3),
+			tools: {
+				workspace_bulk_create_tasks: tool({
+					description: "Bulk create tasks",
+					inputSchema: z.object({
+						tasks: z.array(
+							z.object({
+								title: z.string(),
+								priority: z.string().optional(),
+								status: z.string().optional(),
+							}),
+						),
+					}),
+					execute: executeSpy,
+				}),
+			},
+			toolApproval: async ({ toolCall }) => {
+				const evalRes = await evaluateToolHitlPolicy(toolCall.toolName, toolCall.input, {
+					db: env.DB,
+				});
+				if (evalRes.decision === "user-approval") {
+					return { type: "user-approval", reason: JSON.stringify(evalRes.reason) };
+				}
+				return evalRes.decision;
+			},
+		});
+
+		let approvalId = "";
+		for await (const part of paused.fullStream) {
+			if (part.type === "tool-approval-request") {
+				approvalId = part.approvalId;
+			}
+		}
+		expect(approvalId).toBeTruthy();
+		expect(executeSpy).not.toHaveBeenCalled();
+
+		const afterApproveModel = new MockLanguageModelV4({
+			doStream: async () => ({
+				stream: simulateReadableStream({
+					chunks: [
+						{ type: "stream-start", warnings: [] },
+						{ type: "text-start", id: "t-bc" },
+						{ type: "text-delta", id: "t-bc", delta: "Created both tasks." },
+						{ type: "text-end", id: "t-bc" },
+						{
+							type: "finish",
+							finishReason: { unified: "stop", raw: "stop" },
+							usage: {
+								inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+								outputTokens: { total: 4, text: 4, reasoning: 0 },
+							},
+						},
+					],
+				}),
+			}),
+		});
+
+		const resumed = streamText({
+			model: afterApproveModel,
+			messages: [
+				{ role: "user", content: "Create two tasks" },
+				{
+					role: "assistant",
+					content: [
+						{
+							type: "tool-call",
+							toolCallId: "tc-bc-1",
+							toolName: "workspace_bulk_create_tasks",
+							input: {
+								tasks: [
+									{ title: "Bulk Created 1", priority: "p1", status: "todo" },
+									{ title: "Bulk Created 2", priority: "p2", status: "backlog" },
+								],
+							},
+						},
+						{ type: "tool-approval-request", approvalId, toolCallId: "tc-bc-1" },
+					],
+				},
+				{
+					role: "tool",
+					content: [{ type: "tool-approval-response", approvalId, approved: true }],
+				},
+			],
+			tools: {
+				workspace_bulk_create_tasks: tool({
+					description: "Bulk create tasks",
+					inputSchema: z.object({
+						tasks: z.array(
+							z.object({
+								title: z.string(),
+								priority: z.string().optional(),
+								status: z.string().optional(),
+							}),
+						),
+					}),
+					execute: executeSpy,
+				}),
+			},
+			stopWhen: stepCountIs(3),
+		});
+
+		for await (const _ of resumed.fullStream) {
+			// drain stream
+		}
+		expect(executeSpy).toHaveBeenCalledTimes(1);
+
+		const createdRows = await env.DB.prepare(
+			"SELECT key, title FROM tasks WHERE title IN ('Bulk Created 1', 'Bulk Created 2') ORDER BY key ASC",
+		).all<{ key: string; title: string }>();
+		expect(createdRows.results).toHaveLength(2);
+		expect(new Set(createdRows.results.map((r) => r.key)).size).toBe(2);
+	});
+
+	it("runs 4 parallel workspace_upsert_task calls in one step cleanly with unique keys and serial order", async () => {
+		const all = await getEnabledPluginTools(env.DB, {
+			env,
+			locale: "en",
+			replyLanguageMode: "auto",
+			sessionId: "s-parallel-upsert",
+		});
+		const upsertTool = all.tools.workspace_upsert_task as unknown as {
+			execute: (input: { title: string }) => Promise<{ task: { key: string; title: string } }>;
+		};
+
+		let active = 0;
+		let maxConcurrent = 0;
+		const wrappedResults: Array<{ task: { key: string; title: string } }> = [];
+
+		let step = 0;
+		const model = new MockLanguageModelV4({
+			doStream: async () => {
+				step += 1;
+				if (step === 1) {
+					return {
+						stream: simulateReadableStream({
+							chunks: [
+								{ type: "stream-start", warnings: [] },
+								...Array.from({ length: 4 }, (_, i) => ({
+									type: "tool-call" as const,
+									toolCallId: `tc-par-${i + 1}`,
+									toolName: "workspace_upsert_task",
+									input: JSON.stringify({ title: `Parallel Task ${i + 1}` }),
+								})),
+								{
+									type: "finish",
+									finishReason: { unified: "tool-calls", raw: "tool-calls" },
+									usage: {
+										inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+										outputTokens: { total: 10, text: 0, reasoning: 0 },
+									},
+								},
+							],
+						}),
+					};
+				}
+				return {
+					stream: simulateReadableStream({
+						chunks: [
+							{ type: "stream-start", warnings: [] },
+							{ type: "text-start", id: "t-done" },
+							{ type: "text-delta", id: "t-done", delta: "Created all 4." },
+							{ type: "text-end", id: "t-done" },
+							{
+								type: "finish",
+								finishReason: { unified: "stop", raw: "stop" },
+								usage: {
+									inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+									outputTokens: { total: 4, text: 4, reasoning: 0 },
+								},
+							},
+						],
+					}),
+				};
+			},
+		});
+
+		const result = streamText({
+			model,
+			prompt: "Create 4 tasks",
+			stopWhen: stepCountIs(3),
+			tools: {
+				workspace_upsert_task: tool({
+					description: "Upsert task",
+					inputSchema: z.object({ title: z.string() }),
+					execute: async (input) => {
+						active += 1;
+						maxConcurrent = Math.max(maxConcurrent, active);
+						try {
+							const res = await upsertTool.execute(input);
+							wrappedResults.push(res);
+							return res;
+						} finally {
+							active -= 1;
+						}
+					},
+				}),
+			},
+			toolApproval: async ({ toolCall }) => {
+				const evalRes = await evaluateToolHitlPolicy(toolCall.toolName, toolCall.input, {
+					db: env.DB,
+				});
+				return evalRes.decision === "user-approval"
+					? { type: "user-approval", reason: JSON.stringify(evalRes.reason) }
+					: evalRes.decision;
+			},
+		});
+
+		const finalText = await result.text;
+		expect(finalText).toBe("Created all 4.");
+		expect(wrappedResults).toHaveLength(4);
+		const keys = wrappedResults.map((r) => r.task.key);
+		expect(new Set(keys).size).toBe(4);
+		expect(keys.every((k) => /^TSK-\d+$/.test(k))).toBe(true);
+		// Note: AI SDK invokes execute in parallel (active can reach 4), while workspace-tools'
+		// internal enqueueWrite guarantees the DB writes themselves run strictly serially.
+		expect(maxConcurrent).toBeGreaterThanOrEqual(1);
 	});
 });

@@ -6,6 +6,7 @@ import type { ReplyLanguageMode } from "../../../shared/types";
 import { computeTaskSummary } from "../../../shared/workload";
 import {
 	createTask,
+	createTasksBulk,
 	createUser,
 	getUserDeletePreview,
 	getWorkspaceWorkload,
@@ -17,12 +18,25 @@ import {
 } from "../../workspace/service";
 import { buildPostRagLanguageAnchor } from "../prompts";
 
+export function createSerialQueue(): <T>(fn: () => Promise<T>) => Promise<T> {
+	let tail: Promise<unknown> = Promise.resolve();
+	return <T>(fn: () => Promise<T>): Promise<T> => {
+		const next = tail.then(fn, fn);
+		tail = next.then(
+			() => undefined,
+			() => undefined,
+		);
+		return next;
+	};
+}
+
 export function createWorkspaceTools(
 	db: D1Database,
 	locale: Locale = "en",
 	replyLanguageMode: ReplyLanguageMode = "auto",
 ): ToolSet {
 	const anchor = () => buildPostRagLanguageAnchor(locale, replyLanguageMode);
+	const enqueueWrite = createSerialQueue();
 	return {
 		workspace_search: tool({
 			description:
@@ -77,26 +91,27 @@ export function createWorkspaceTools(
 					.nullable()
 					.optional(),
 			}),
-			execute: async (input) => {
-				if (input.taskId) {
-					const { taskId, ...patch } = input;
-					const res = await updateTask(db, taskId, patch);
-					return { ...res, operation: "updated", undoScope: "workspace" as const };
-				}
-				if (!input.title) {
-					throw new Error("title is required when creating a task");
-				}
-				const res = await createTask(db, {
-					title: input.title,
-					description: input.description ?? "",
-					status: input.status ?? "todo",
-					priority: input.priority ?? "p2",
-					assigneeId: input.assigneeId ?? null,
-					estimatedHours: input.estimatedHours ?? 4,
-					dueDate: input.dueDate ?? null,
-				});
-				return { ...res, operation: "created", undoScope: "workspace" as const };
-			},
+			execute: async (input) =>
+				enqueueWrite(async () => {
+					if (input.taskId) {
+						const { taskId, ...patch } = input;
+						const res = await updateTask(db, taskId, patch);
+						return { ...res, operation: "updated", undoScope: "workspace" as const };
+					}
+					if (!input.title) {
+						throw new Error("title is required when creating a task");
+					}
+					const res = await createTask(db, {
+						title: input.title,
+						description: input.description ?? "",
+						status: input.status ?? "todo",
+						priority: input.priority ?? "p2",
+						assigneeId: input.assigneeId ?? null,
+						estimatedHours: input.estimatedHours ?? 4,
+						dueDate: input.dueDate ?? null,
+					});
+					return { ...res, operation: "created", undoScope: "workspace" as const };
+				}),
 		}),
 
 		workspace_manage_member: tool({
@@ -113,39 +128,40 @@ export function createWorkspaceTools(
 				mode: z.enum(["reassign_and_archive", "archive_only", "hard_delete"]).optional(),
 				reassignToUserId: z.string().optional(),
 			}),
-			execute: async (input) => {
-				if (input.action === "create") {
-					if (!input.name || !input.email || !input.role || !input.department) {
-						throw new Error("name, email, role, and department are required to create a member");
+			execute: async (input) =>
+				enqueueWrite(async () => {
+					if (input.action === "create") {
+						if (!input.name || !input.email || !input.role || !input.department) {
+							throw new Error("name, email, role, and department are required to create a member");
+						}
+						const res = await createUser(db, {
+							name: input.name,
+							email: input.email,
+							role: input.role,
+							department: input.department,
+							weeklyCapacityHours: input.weeklyCapacityHours ?? 40,
+						});
+						return { ...res, action: "create", undoScope: "workspace" as const };
 					}
-					const res = await createUser(db, {
-						name: input.name,
-						email: input.email,
-						role: input.role,
-						department: input.department,
-						weeklyCapacityHours: input.weeklyCapacityHours ?? 40,
+					if (!input.userId) {
+						throw new Error("userId is required for update or remove");
+					}
+					if (input.action === "update") {
+						const res = await updateUser(db, input.userId, {
+							name: input.name,
+							email: input.email,
+							role: input.role,
+							department: input.department,
+							weeklyCapacityHours: input.weeklyCapacityHours,
+						});
+						return { ...res, action: "update", undoScope: "workspace" as const };
+					}
+					const res = await removeUser(db, input.userId, {
+						mode: input.mode ?? "archive_only",
+						reassignToUserId: input.reassignToUserId,
 					});
-					return { ...res, action: "create", undoScope: "workspace" as const };
-				}
-				if (!input.userId) {
-					throw new Error("userId is required for update or remove");
-				}
-				if (input.action === "update") {
-					const res = await updateUser(db, input.userId, {
-						name: input.name,
-						email: input.email,
-						role: input.role,
-						department: input.department,
-						weeklyCapacityHours: input.weeklyCapacityHours,
-					});
-					return { ...res, action: "update", undoScope: "workspace" as const };
-				}
-				const res = await removeUser(db, input.userId, {
-					mode: input.mode ?? "archive_only",
-					reassignToUserId: input.reassignToUserId,
-				});
-				return { ...res, action: "remove", undoScope: "workspace" as const };
-			},
+					return { ...res, action: "remove", undoScope: "workspace" as const };
+				}),
 		}),
 
 		workspace_bulk_reassign: tool({
@@ -155,21 +171,22 @@ export function createWorkspaceTools(
 				taskIds: z.array(z.string().min(1)).min(1).max(50),
 				toAssigneeId: z.string().min(1).nullable(),
 			}),
-			execute: async ({ taskIds, toAssigneeId }) => {
-				const moved = [];
-				const auditIds: string[] = [];
-				for (const taskId of taskIds) {
-					const res = await updateTask(db, taskId, { assigneeId: toAssigneeId });
-					moved.push(res.task);
-					auditIds.push(res.auditId);
-				}
-				return {
-					movedCount: moved.length,
-					tasks: moved,
-					auditIds,
-					undoScope: "workspace" as const,
-				};
-			},
+			execute: async ({ taskIds, toAssigneeId }) =>
+				enqueueWrite(async () => {
+					const moved = [];
+					const auditIds: string[] = [];
+					for (const taskId of taskIds) {
+						const res = await updateTask(db, taskId, { assigneeId: toAssigneeId });
+						moved.push(res.task);
+						auditIds.push(res.auditId);
+					}
+					return {
+						movedCount: moved.length,
+						tasks: moved,
+						auditIds,
+						undoScope: "workspace" as const,
+					};
+				}),
 		}),
 
 		workspace_bulk_update_tasks: tool({
@@ -188,32 +205,76 @@ export function createWorkspaceTools(
 						message: "At least one field (status, priority, or assigneeId) is required",
 					},
 				),
-			execute: async ({ taskIds, status, priority, assigneeId }) => {
-				const patch: {
-					status?: typeof status;
-					priority?: typeof priority;
-					assigneeId?: typeof assigneeId;
-				} = {};
-				if (status !== undefined) patch.status = status;
-				if (priority !== undefined) patch.priority = priority;
-				if (assigneeId !== undefined) patch.assigneeId = assigneeId;
+			execute: async ({ taskIds, status, priority, assigneeId }) =>
+				enqueueWrite(async () => {
+					const patch: {
+						status?: typeof status;
+						priority?: typeof priority;
+						assigneeId?: typeof assigneeId;
+					} = {};
+					if (status !== undefined) patch.status = status;
+					if (priority !== undefined) patch.priority = priority;
+					if (assigneeId !== undefined) patch.assigneeId = assigneeId;
 
-				const updated = [];
-				const auditIds: string[] = [];
-				for (const taskId of taskIds) {
-					const res = await updateTask(db, taskId, patch);
-					updated.push(res.task);
-					auditIds.push(res.auditId);
-				}
-				return {
-					updatedCount: updated.length,
-					tasks: updated,
-					auditIds,
-					patch,
-					undoScope: "workspace" as const,
-					languageAnchor: anchor(),
-				};
-			},
+					const updated = [];
+					const auditIds: string[] = [];
+					for (const taskId of taskIds) {
+						const res = await updateTask(db, taskId, patch);
+						updated.push(res.task);
+						auditIds.push(res.auditId);
+					}
+					return {
+						updatedCount: updated.length,
+						tasks: updated,
+						auditIds,
+						patch,
+						undoScope: "workspace" as const,
+						languageAnchor: anchor(),
+					};
+				}),
+		}),
+
+		workspace_bulk_create_tasks: tool({
+			description:
+				"Create multiple tasks in a single atomic batch call. Requires Tier-2 user approval before running. Prefer this over calling workspace_upsert_task repeatedly when creating 2 or more tasks.",
+			inputSchema: z.object({
+				tasks: z
+					.array(
+						z.object({
+							title: z.string().min(1).max(200),
+							description: z.string().max(4000).optional(),
+							status: TaskStatusSchema.optional(),
+							priority: TaskPrioritySchema.optional(),
+							assigneeId: z.string().min(1).nullable().optional(),
+							estimatedHours: z.number().finite().nonnegative().max(1000).optional(),
+							dueDate: z
+								.string()
+								.regex(/^\d{4}-\d{2}-\d{2}$/)
+								.nullable()
+								.optional(),
+						}),
+					)
+					.min(1)
+					.max(25),
+			}),
+			execute: async ({ tasks }) =>
+				enqueueWrite(async () => {
+					const normalized = tasks.map((item) => ({
+						title: item.title,
+						description: item.description ?? "",
+						status: item.status ?? "todo",
+						priority: item.priority ?? "p2",
+						assigneeId: item.assigneeId ?? null,
+						estimatedHours: item.estimatedHours ?? 4,
+						dueDate: item.dueDate ?? null,
+					}));
+					const res = await createTasksBulk(db, normalized);
+					return {
+						...res,
+						undoScope: "workspace" as const,
+						languageAnchor: anchor(),
+					};
+				}),
 		}),
 
 		workspace_delete_preview: tool({

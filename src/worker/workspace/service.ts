@@ -129,15 +129,48 @@ function isUniqueConstraintError(err: unknown): boolean {
 	return err instanceof Error && err.message.includes("UNIQUE constraint failed");
 }
 
-async function generateTaskKey(db: D1Database): Promise<string> {
-	const row = await db.prepare("SELECT COUNT(*) AS count FROM tasks").first<{ count: number }>();
-	const next = (row?.count ?? 0) + 100;
-	const candidate = `TSK-${next}`;
-	const exists = await db
-		.prepare("SELECT id FROM tasks WHERE key = ?")
-		.bind(candidate)
-		.first<{ id: string }>();
-	return exists ? `TSK-${crypto.randomUUID().slice(0, 6).toLocaleUpperCase("en-US")}` : candidate;
+function isBusyError(err: unknown): boolean {
+	return (
+		err instanceof Error &&
+		(err.message.includes("SQLITE_BUSY") || err.message.includes("database is locked"))
+	);
+}
+
+function sleepMs(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function makeFallbackTaskKey(): string {
+	return `TSK-${crypto.randomUUID().slice(0, 6).toLocaleUpperCase("en-US")}`;
+}
+
+async function allocateTaskKeys(db: D1Database, count: number): Promise<string[]> {
+	if (count <= 0) return [];
+	for (let attempt = 0; attempt < 3; attempt++) {
+		try {
+			const row = await db
+				.prepare(
+					`INSERT INTO counters (name, value) VALUES ('task_key', 100 + ?)
+					 ON CONFLICT(name) DO UPDATE SET value = value + ?
+					 RETURNING value`,
+				)
+				.bind(count, count)
+				.first<{ value: number }>();
+			if (!row || typeof row.value !== "number") {
+				throw new Error("counter_allocation_failed");
+			}
+			const end = row.value;
+			const start = end - count + 1;
+			return Array.from({ length: count }, (_, i) => `TSK-${start + i}`);
+		} catch (err) {
+			if (isBusyError(err) && attempt < 2) {
+				await sleepMs(15 * (attempt + 1) + Math.floor(Math.random() * 20));
+				continue;
+			}
+			throw err;
+		}
+	}
+	throw new Error("counter_allocation_failed");
 }
 
 export async function listUsers(db: D1Database): Promise<User[]> {
@@ -366,60 +399,214 @@ export async function createTask(
 		}
 	}
 
-	const id = makeId("t");
-	const key = input.key ? input.key.toLocaleUpperCase("en-US") : await generateTaskKey(db);
+	const explicitKey = input.key ? input.key.toLocaleUpperCase("en-US") : null;
 	const ts = now.toISOString();
-	const task: Task = {
-		id,
-		key,
-		title: input.title,
-		description: input.description,
-		status: input.status,
-		priority: input.priority,
-		assigneeId: input.assigneeId,
-		estimatedHours: input.estimatedHours,
-		dueDate: input.dueDate,
-		recordState: "active",
-		createdAt: ts,
-		updatedAt: ts,
-	};
-	const auditId = makeId("aud");
 
-	try {
-		await db.batch([
-			db
-				.prepare(
-					`INSERT INTO tasks (id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
+	for (let attempt = 0; attempt <= 4; attempt++) {
+		const id = makeId("t");
+		const key =
+			explicitKey ??
+			(attempt < 4
+				? ((await allocateTaskKeys(db, 1))[0] ?? makeFallbackTaskKey())
+				: makeFallbackTaskKey());
+		const task: Task = {
+			id,
+			key,
+			title: input.title,
+			description: input.description,
+			status: input.status,
+			priority: input.priority,
+			assigneeId: input.assigneeId,
+			estimatedHours: input.estimatedHours,
+			dueDate: input.dueDate,
+			recordState: "active",
+			createdAt: ts,
+			updatedAt: ts,
+		};
+		const auditId = makeId("aud");
+
+		try {
+			await db.batch([
+				db
+					.prepare(
+						`INSERT INTO tasks (id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
 				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
-				)
-				.bind(
-					task.id,
-					task.key,
-					task.title,
-					task.description,
-					task.status,
-					task.priority,
-					task.assigneeId,
-					task.estimatedHours,
-					task.dueDate,
-					ts,
-					ts,
-				),
-			db
-				.prepare(
-					`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+					)
+					.bind(
+						task.id,
+						task.key,
+						task.title,
+						task.description,
+						task.status,
+						task.priority,
+						task.assigneeId,
+						task.estimatedHours,
+						task.dueDate,
+						ts,
+						ts,
+					),
+				db
+					.prepare(
+						`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
 				 VALUES (?, 'task', ?, 'task_create', NULL, ?, NULL, 'task_created_toast', ?, ?)`,
-				)
-				.bind(auditId, task.id, JSON.stringify(task), JSON.stringify({ key: task.key }), ts),
-		]);
-	} catch (err) {
-		if (isUniqueConstraintError(err)) {
-			throw new WorkspaceServiceError(409, "key_already_exists");
+					)
+					.bind(auditId, task.id, JSON.stringify(task), JSON.stringify({ key: task.key }), ts),
+			]);
+			return { task: enrichTask(task, getTodayUtcISO(now)), auditId };
+		} catch (err) {
+			if (isUniqueConstraintError(err)) {
+				if (explicitKey || attempt >= 4) {
+					throw new WorkspaceServiceError(409, "key_already_exists");
+				}
+				continue;
+			}
+			if (isBusyError(err) && attempt < 4) {
+				await sleepMs(15 * (attempt + 1) + Math.floor(Math.random() * 20));
+				continue;
+			}
+			throw err;
 		}
-		throw err;
 	}
 
-	return { task: enrichTask(task, getTodayUtcISO(now)), auditId };
+	throw new WorkspaceServiceError(409, "key_already_exists");
+}
+
+export async function createTasksBulk(
+	db: D1Database,
+	items: ReadonlyArray<z.infer<typeof CreateTaskInputSchema>>,
+	now: Date = new Date(),
+): Promise<{ createdCount: number; tasks: TaskWithDerived[]; auditIds: string[] }> {
+	if (items.length === 0) {
+		return { createdCount: 0, tasks: [], auditIds: [] };
+	}
+
+	const explicitKeys: string[] = [];
+	const seenExplicit = new Set<string>();
+	for (const item of items) {
+		if (item.key) {
+			const normalized = item.key.toLocaleUpperCase("en-US");
+			if (seenExplicit.has(normalized)) {
+				throw new WorkspaceServiceError(409, "key_already_exists");
+			}
+			seenExplicit.add(normalized);
+			explicitKeys.push(normalized);
+		}
+	}
+
+	const uniqueAssigneeIds = [
+		...new Set(items.map((item) => item.assigneeId).filter((uid): uid is string => uid !== null)),
+	];
+	if (uniqueAssigneeIds.length > 0) {
+		const assignees = await Promise.all(uniqueAssigneeIds.map((uid) => getUserById(db, uid)));
+		if (assignees.some((u) => u?.status !== "active")) {
+			throw new WorkspaceServiceError(400, "invalid_assignee");
+		}
+	}
+
+	const autoCount = items.filter((item) => !item.key).length;
+	const ts = now.toISOString();
+	const todayISO = getTodayUtcISO(now);
+
+	for (let attempt = 0; attempt <= 4; attempt++) {
+		const autoKeys =
+			autoCount > 0
+				? attempt < 4
+					? await allocateTaskKeys(db, autoCount)
+					: Array.from({ length: autoCount }, () => makeFallbackTaskKey())
+				: [];
+
+		let autoIdx = 0;
+		const tasks: Task[] = [];
+		const auditIds: string[] = [];
+		const stmts: D1PreparedStatement[] = [];
+
+		for (const item of items) {
+			const id = makeId("t");
+			const key = item.key
+				? item.key.toLocaleUpperCase("en-US")
+				: (autoKeys[autoIdx++] ?? makeFallbackTaskKey());
+			const task: Task = {
+				id,
+				key,
+				title: item.title,
+				description: item.description,
+				status: item.status,
+				priority: item.priority,
+				assigneeId: item.assigneeId,
+				estimatedHours: item.estimatedHours,
+				dueDate: item.dueDate,
+				recordState: "active",
+				createdAt: ts,
+				updatedAt: ts,
+			};
+			const auditId = makeId("aud");
+			tasks.push(task);
+			auditIds.push(auditId);
+
+			stmts.push(
+				db
+					.prepare(
+						`INSERT INTO tasks (id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+					)
+					.bind(
+						task.id,
+						task.key,
+						task.title,
+						task.description,
+						task.status,
+						task.priority,
+						task.assigneeId,
+						task.estimatedHours,
+						task.dueDate,
+						ts,
+						ts,
+					),
+				db
+					.prepare(
+						`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, 'task', ?, 'task_create', NULL, ?, NULL, 'task_created_toast', ?, ?)`,
+					)
+					.bind(auditId, task.id, JSON.stringify(task), JSON.stringify({ key: task.key }), ts),
+			);
+		}
+
+		try {
+			await db.batch(stmts);
+			return {
+				createdCount: tasks.length,
+				tasks: tasks.map((t) => enrichTask(t, todayISO)),
+				auditIds,
+			};
+		} catch (err) {
+			if (isUniqueConstraintError(err)) {
+				if (autoCount === 0) {
+					throw new WorkspaceServiceError(409, "key_already_exists");
+				}
+				if (explicitKeys.length > 0) {
+					const placeholders = explicitKeys.map(() => "?").join(", ");
+					const clash = await db
+						.prepare(`SELECT key FROM tasks WHERE key IN (${placeholders}) LIMIT 1`)
+						.bind(...explicitKeys)
+						.first<{ key: string }>();
+					if (clash) {
+						throw new WorkspaceServiceError(409, "key_already_exists");
+					}
+				}
+				if (attempt < 4) {
+					continue;
+				}
+				throw new WorkspaceServiceError(409, "key_already_exists");
+			}
+			if (isBusyError(err) && attempt < 4) {
+				await sleepMs(15 * (attempt + 1) + Math.floor(Math.random() * 20));
+				continue;
+			}
+			throw err;
+		}
+	}
+
+	throw new WorkspaceServiceError(409, "key_already_exists");
 }
 
 export async function updateTask(
