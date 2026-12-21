@@ -381,21 +381,15 @@ Extend `ExecutiveAgentState` with `quota?: WorkspaceQuota;`. Add `SessionInfoSch
    - **Langfuse Hobby -> Alerts (2 free alerts):** Alert #1 `Billable units > 40,000`; Alert #2 `Observations > 300 / 1 day`.
 
 ## 6. Atomic Commit Sequence
-- [ ] **Commit 1 (WP1):** `feat(db): add expand-contract workspace isolation migration, shared limits, and security primitives`
+- [x] **Commit 1 (WP1):** `dc4cee8` — `feat(db): add expand-contract workspace isolation migration, shared limits, and security primitives`
   - Files: `migrations/0004_workspace_isolation.sql`, `wrangler.jsonc`, `worker-configuration.d.ts`, `src/worker/env.ts`, `.dev.vars.example`, `src/shared/constants.ts`, `src/shared/types.ts`, `src/shared/schemas.ts`, `src/worker/security/session.ts`, `src/worker/security/session.test.ts`, `src/worker/security/rate-limit.ts`, `src/worker/security/rate-limit.test.ts`, `src/worker/security/guards.ts`, `src/worker/security/guards.test.ts`
-  - Proof: `npm run cf-typegen && npm run db:migrate:local && npm run typecheck && npm run lint && npm run test:unit`
-- [ ] **Commit 2 (WP2):** `feat(worker): scope workspace, plugins, and knowledge hub services to anonymous workspaces`
-  - Files: `src/worker/db/seed.ts`, `src/worker/db/queries.ts`, `src/plugins/contract.ts`, `src/plugins/registry.ts`, `src/plugins/workspace-hub/index.ts`, `src/plugins/knowledge-hub/index.ts`, `src/worker/workspace/service.ts`, `src/worker/kb/service.ts`, `src/worker/kb/retrieval.ts`, `src/worker/kb/conflicts.ts`, `src/worker/kb/manifest.ts`, `src/worker/workflows/kb-ingest-workflow.ts`
-  - Proof: `npm run typecheck && npm run lint`
-- [ ] **Commit 3 (WP3):** `feat(security): wire session routes, multi-layer rate limits, hardened agent routing, and TTL reaper`
-  - Files: `src/worker/routes/session.ts`, `src/worker/routes/workspace.ts`, `src/worker/routes/kb.ts`, `src/worker/routes/plugins.ts`, `src/worker/routes/chat-attachments.ts`, `src/worker/agent/executive-chat-agent.ts`, `src/worker/agent/hitl-policy.ts`, `src/worker/agent/history-hygiene.ts`, `src/worker/agent/tools/workspace-tools.ts`, `src/worker/agent/tools/kb-tools.ts`, `src/worker/cleanup/reaper.ts`, `src/worker/index.ts`
-  - Proof: `npm run typecheck && npm run lint && npm run build`
-- [ ] **Commit 4 (WP4):** `feat(ui): add minimal workspace session controls, quota indicators, and rate-limit notices`
-  - Files: `src/client/lib/api.ts`, `src/client/App.tsx`, `src/client/components/shell/AppShell.tsx`, `src/client/components/shell/LeftRail.tsx`, `src/client/features/chat/ExecutiveChatView.tsx`, `src/client/features/chat/Composer.tsx`, `src/client/features/knowledge/KnowledgeHubView.tsx`, `src/client/features/knowledge/DocumentsTab.tsx`, `src/client/features/knowledge/UploadDropzone.tsx`, `src/client/features/knowledge/MemoriesTab.tsx`, `messages/en.json`, `messages/tr.json`
-  - Proof: `npm run i18n:compile && npm run typecheck && npm run lint && npm run build`
-- [ ] **Commit 5 (WP5):** `test(security): add multi-tenant isolation, rate-limit, quota, and TTL reaper integration tests`
-  - Files: `tests/worker/agent-hitl.worker.test.ts`, `tests/worker/health-and-db.worker.test.ts`, `tests/worker/kb-lifecycle.worker.test.ts`, `tests/worker/workspace-and-plugins.worker.test.ts`, `tests/worker/isolation-and-limits.worker.test.ts`, `tests/e2e/executive.spec.ts`
-  - Proof: `npm run verify:fast && npm run build` (+ Playwright E2E + `axe-core` WCAG AA check)
+  - Proof: `npm run cf-typegen && npm run db:migrate:local && npm run verify:fast` (`23/23` files, `101/101` tests, Biome `140` files / `0` errors)
+- [x] **Commit 2 (WP2 + WP3 + WP5 Worker):** `40814cd` — `feat(security): isolate anonymous workspaces, enforce multi-layer rate limits, and add TTL reaper`
+  - Files: `src/shared/types.ts`, `src/plugins/**`, `src/worker/**`, `tests/worker/**` (incl. `isolation-and-limits.worker.test.ts`)
+  - Proof: `npm run verify:fast` (`24/24` files, `116/116` tests, Biome `143` files / `0` errors)
+- [x] **Commit 3 (WP4 + WP5 E2E):** `234c250` — `feat(ui): add workspace session controls, quota indicators, rate-limit notices, and E2E isolation tests`
+  - Files: `src/client/**`, `messages/en.json`, `messages/tr.json`, `tests/e2e/executive.spec.ts`
+  - Proof: `npm run verify:fast` (`24/24` files, `116/116` tests, Biome `143` files / `0` errors) + local Playwright E2E (`1–4, 6, 7` passed; `0` severe WCAG AA violations; `24–25` total `/api/`+`/agents/` calls)
 
 ## 7. Pitfalls & Platform Guardrails
 1. **First-Visit Parallel Fetch Race (`App.tsx`):** On first visit, firing `fetchPlugins`/`fetchTasks`/`fetchUsers`/`fetchKbDocuments` in parallel would trigger 4 unauthenticated requests and race cookie creation. Always `await fetchSession()` **first** before loading workspace/KB/plugins or mounting `ExecutiveChatView`.
@@ -416,3 +410,20 @@ Extend `ExecutiveAgentState` with `quota?: WorkspaceQuota;`. Add `SessionInfoSch
 - **Verification Gate:** `npm run db:migrate:local`, `npm run verify:fast` (`typecheck` + `lint` + `test:unit` + `test:worker`), `npm run build`, and Playwright E2E + `@axe-core/playwright` WCAG AA check (Light & Dark, TR & EN).
 - **Blind Reviewer Gate:** Read-only Blind Reviewer subagent auditing `git diff`, `docs/INVARIANTS.md`, and this plan (checking CSWSH, IDOR, SQL tenant scoping, FTS5 scoping, Vectorize metadata filtering, rate-limit bypass paths, and UI WCAG compliance).
 - **Close-out:** Confirm the 4 one-time Cloudflare production prerequisites are applied, move this plan verbatim to `docs/plans/archive/009-demo-isolation-rate-limits-and-security.md`, and update `docs/NOW.md`.
+
+## 9. Completion Notes & Verified Baselines
+- **Commits:** `dc4cee8` (WP1), `40814cd` (WP2/WP3/WP5 Worker + Blind Review Fixes), `234c250` (WP4 UI/i18n + WP5 E2E).
+- **Local D1 Migration:** `migrations/0004_workspace_isolation.sql` applied cleanly (FK-safe `users_v2`/`tasks_v2` drop order verified with `PRAGMA foreign_key_check` returning `[]`).
+- **Verification Gate:** `npm run verify:fast` (`typecheck` PASS across 3 tsconfig projects + Paraglide compile, Biome `143` files / `0` errors, Vitest `24/24` files / `116/116` tests — 18 unit files / 76 tests, 6 worker files / 35+5 tests incl. `isolation-and-limits.worker.test.ts` `15/15`) and `npm run build` PASS.
+- **Playwright E2E (Local):** Journeys `1, 2, 3, 4, 6, 7` passed (`0` severe Light/Dark `axe-core` WCAG AA violations, `0` console/HTTP errors, `24–25` total `/api/`+`/agents/` calls well inside `RL_API: 60/60s`, cross-context isolation and `Reset demo workspace` confirmed). Journey `5` (`POST /api/kb/search`) requires remote Vectorize (unsupported in local Miniflare stub) — verify post-deploy on `workers.dev`.
+- **Blind Reviewer Gate:** 3-round adversarial review converged to **`VERDICT: PASS`** (`956baaa7-311d-4173-bd78-c2105b213374`: `0` BLOCKER, `0` MAJOR, `5` MINOR non-blocking notes).
+  - *Resolved during fix rounds:* stale post-reset/expired cookie guard in `sessionMiddleware` & `guardAgent`; LRU eviction filtering only vector-holding workspaces + reduced reaper batch (`10` expired / `6` LRU); `POST /api/chat/attachments` `RL_CHAT_IP` + 15-object R2 cap; `undoKbAuditAction` & `undoAuditAction` atomic `meta.changes === 0` claims + cap checks; `saveMemory` exact-hash `NOOP` fast-path ordering; `createDocumentUpload` `'failed'` + R2 delete + quota refund on `workflow.create()` failure; `resolveMemoryConflict` atomic claim + `keep_both` global ceiling check; attachment marker stripping before `MAX_CHAT_MESSAGE_CHARS` + distinct `TOO_MANY_ATTACHMENTS` notice; `streamText` `maxRetries: 0`; `Composer` wrap + `limitLocked` disable on attach/drop/paste; unconditional `RL_API` + `Origin` guard on `guardAgent`; fail-closed `resolveSessionSecret` unless `ENVIRONMENT` is `local`/`development`/`test`; `fetchSession()` in-flight dedup for React StrictMode.
+- **Cloudflare Production Prerequisites Applied (CLI):**
+  - `SESSION_SECRET` uploaded via `wrangler secret put SESSION_SECRET`.
+  - Vectorize `workspace_id` string metadata indexes created on `kb-docs` (`230e8e30-47b0-4729-b0ac-bccdb83f578c`) and `kb-memories` (`f7052e56-da11-41e2-8972-8d7ad688ec04`).
+  - R2 lifecycle rule `expire-demo-workspaces` (`workspaces/`, `4` days = `96h`) added to `agentic-executive-kb`.
+- **Optional Dashboard-Only Layer 3 Follow-Ups:**
+  - Cloudflare AI Gateway (`agentic-executive-gw`) -> Settings -> Rate-limiting: Sliding Window `30 req / 60s`.
+  - Langfuse Hobby -> Alerts (2 free): `Billable units > 40,000` and `Observations > 300 / 1 day`.
+- **Deferred Non-Blocking Notes (Follow-Up):**
+  - `resolveMemoryConflict` rollback on transient `db.batch()` failure + `replace_old` ceiling check when `oldId` is missing/inactive; `Composer.tsx` `onDragOver` guard when `limitLocked`; `createDocumentUpload` catch timestamp injection; `undoKbAuditAction` doc-chunk count ceiling precision; rollback failure-injection unit test.
