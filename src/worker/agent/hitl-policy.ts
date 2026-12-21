@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE_ID } from "../../shared/constants";
 import type { HitlApprovalPayload, HitlDecision, HitlTier } from "../../shared/types";
 import { getUserDeletePreview } from "../workspace/service";
 
@@ -9,6 +10,7 @@ export interface HitlEvaluation {
 
 export interface HitlDeps {
 	db: D1Database;
+	workspaceId?: string;
 }
 
 function asRecord(input: unknown): Record<string, unknown> {
@@ -147,7 +149,8 @@ export async function evaluateToolHitlPolicy(
 			let overdueP0Count = 0;
 			if (deps && userId) {
 				try {
-					const data = await getUserDeletePreview(deps.db, userId);
+					const workspaceId = deps.workspaceId ?? DEFAULT_WORKSPACE_ID;
+					const data = await getUserDeletePreview(deps.db, userId, new Date(), workspaceId);
 					preview = data;
 					activeTaskCount = data.activeTaskCount;
 					overdueP0Count = data.overdueP0Tasks.length;
@@ -192,9 +195,12 @@ export async function evaluateToolHitlPolicy(
 			let chunkCount = 0;
 			if (deps && docId) {
 				try {
+					const workspaceId = deps.workspaceId ?? DEFAULT_WORKSPACE_ID;
 					const row = await deps.db
-						.prepare("SELECT title, chunk_count FROM kb_documents WHERE id = ?")
-						.bind(docId)
+						.prepare(
+							"SELECT title, chunk_count FROM kb_documents WHERE id = ? AND workspace_id = ?",
+						)
+						.bind(docId, workspaceId)
 						.first<{ title: string; chunk_count: number }>();
 					if (row) {
 						title = row.title;

@@ -1,7 +1,8 @@
-import { PLUGIN_IDS } from "../../shared/constants";
+import { DEFAULT_WORKSPACE_ID, PLUGIN_IDS, WORKSPACE_TTL_HOURS } from "../../shared/constants";
 import { getTodayUtcISO } from "../../shared/workload";
 
 const MS_PER_DAY = 86_400_000;
+const MS_PER_HOUR = 3_600_000;
 
 function offsetIsoDate(todayISO: string, daysDelta: number): string {
 	const [y = 0, m = 1, d = 1] = todayISO.split("-").map(Number);
@@ -10,22 +11,36 @@ function offsetIsoDate(todayISO: string, daysDelta: number): string {
 }
 
 /**
- * Idempotent demo data seeder using bound JS ISO timestamps (never SQLite CURRENT_TIMESTAMP).
+ * Idempotent workspace-scoped demo data seeder using bound JS ISO timestamps
+ * (never SQLite CURRENT_TIMESTAMP). Executes all writes in one D1 batch.
  */
 export async function seedDemoData(
 	db: D1Database,
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 	now: Date = new Date(),
 ): Promise<{ seededAt: string }> {
 	const nowIso = now.toISOString();
+	const expiresIso = new Date(now.getTime() + WORKSPACE_TTL_HOURS * MS_PER_HOUR).toISOString();
 	const todayIso = getTodayUtcISO(now);
+
+	const workspaceStatement = db
+		.prepare(
+			`INSERT OR IGNORE INTO workspaces (id, created_at, last_active_at, expires_at)
+			 VALUES (?, ?, ?, ?)`,
+		)
+		.bind(workspaceId, nowIso, nowIso, expiresIso);
+
+	const counterStatement = db
+		.prepare("INSERT OR IGNORE INTO counters (name, value) VALUES (?, 100)")
+		.bind(`task_key:${workspaceId}`);
 
 	const pluginStatements = PLUGIN_IDS.map((id) =>
 		db
 			.prepare(
-				`INSERT OR IGNORE INTO installed_plugins (id, enabled, config_json, updated_at)
-				 VALUES (?, 1, '{}', ?)`,
+				`INSERT OR IGNORE INTO workspace_plugins (workspace_id, id, enabled, config_json, updated_at)
+				 VALUES (?, ?, 1, '{}', ?)`,
 			)
-			.bind(id, nowIso),
+			.bind(workspaceId, id, nowIso),
 	);
 
 	const users = [
@@ -55,10 +70,21 @@ export async function seedDemoData(
 		db
 			.prepare(
 				`INSERT OR IGNORE INTO users
-				 (id, name, email, role, department, weekly_capacity_hours, avatar_initials, status, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+				 (id, workspace_id, name, email, role, department, weekly_capacity_hours, avatar_initials, status, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
 			)
-			.bind(id, name, email, role, department, capacity, initials, nowIso, nowIso),
+			.bind(
+				`${workspaceId}-${id}`,
+				workspaceId,
+				name,
+				email,
+				role,
+				department,
+				capacity,
+				initials,
+				nowIso,
+				nowIso,
+			),
 	);
 
 	const tasks = [
@@ -201,17 +227,18 @@ export async function seedDemoData(
 			db
 				.prepare(
 					`INSERT OR IGNORE INTO tasks
-					 (id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+					 (id, workspace_id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
 				)
 				.bind(
-					id,
+					`${workspaceId}-${id}`,
+					workspaceId,
 					key,
 					title,
 					description,
 					status,
 					priority,
-					assigneeId,
+					`${workspaceId}-${assigneeId}`,
 					estimatedHours,
 					dueDate,
 					nowIso,
@@ -219,6 +246,12 @@ export async function seedDemoData(
 				),
 	);
 
-	await db.batch([...pluginStatements, ...userStatements, ...taskStatements]);
+	await db.batch([
+		workspaceStatement,
+		counterStatement,
+		...pluginStatements,
+		...userStatements,
+		...taskStatements,
+	]);
 	return { seededAt: nowIso };
 }

@@ -133,10 +133,14 @@ export function resolveSessionSecret(env: SessionEnv): string | null {
 	if (trimmed) {
 		return trimmed;
 	}
-	if (env.ENVIRONMENT === "production") {
-		return null;
+	if (
+		env.ENVIRONMENT === "local" ||
+		env.ENVIRONMENT === "development" ||
+		env.ENVIRONMENT === "test"
+	) {
+		return DEV_FALLBACK_SECRET;
 	}
-	return DEV_FALLBACK_SECRET;
+	return null;
 }
 
 export function getClientIp(request: Request): string {

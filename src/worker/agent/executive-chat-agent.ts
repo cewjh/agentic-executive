@@ -1,5 +1,6 @@
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import { pipeJsonRender } from "@json-render/core";
+import type { Connection, ConnectionContext } from "agents";
 import {
 	convertToModelMessages,
 	createUIMessageStream,
@@ -10,25 +11,47 @@ import {
 	type ToolSet,
 } from "ai";
 import { getEnabledPluginTools } from "../../plugins/registry";
-import { MAX_AGENT_STEPS } from "../../shared/constants";
+import {
+	MAX_AGENT_STEPS,
+	MAX_ATTACHMENTS_PER_TURN,
+	MAX_CHAT_MESSAGE_CHARS,
+	MAX_DAILY_CHAT_TURNS,
+	WORKSPACE_TTL_HOURS,
+} from "../../shared/constants";
 import { ChatBodyOptionsSchema } from "../../shared/schemas";
-import type { ExecutiveAgentState } from "../../shared/types";
+import type { ChatLimitNotice, ExecutiveAgentState } from "../../shared/types";
+import { getNextUtcMidnightIso, reserveChatTurn, touchWorkspaceIfStale } from "../db/queries";
 import { loadKnowledgeManifest } from "../kb/manifest";
 import { createRoutedChatModel } from "../llm/router";
 import { createWorkerTelemetry } from "../observability/langfuse";
+import { checkChatBurstLimits } from "../security/rate-limit";
+import { parseAgentRoomName } from "../security/session";
 import { hydrateLatestTurnR2Attachments, stripHistoricalBase64Payloads } from "./history-hygiene";
 import { evaluateToolHitlPolicy } from "./hitl-policy";
 import { buildSystemPrompt, prepareAgentStep } from "./prompts";
+import { createKbTools } from "./tools/kb-tools";
 import { createRenderUiTool } from "./tools/ui-tools";
 
+const ATTACHMENT_MARKER_COUNT_RE = /\[Attachment:/g;
+const ATTACHMENT_MARKER_LINE_RE = /\[Attachment:[^\]]*\]/g;
+const EXPIRY_CHECK_THROTTLE_MS = 3_600_000;
+
+function isUpstreamCapacityError(err: unknown): boolean {
+	const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err ?? "");
+	return /\b429\b|rate[-_\s]?limit|resource_exhausted|quota exceeded|too many requests/i.test(msg);
+}
+
 /**
- * Durable ExecutiveChatAgent Durable Object (Plan 006).
+ * Durable ExecutiveChatAgent Durable Object (Plan 006 + Plan 009).
  * - chatRecovery is enabled by default in @cloudflare/ai-chat@0.13.0 (never set inside onStart!)
- * - Persists locale, replyLanguageMode, and privacyMode in DO state (zero AsyncLocalStorage).
+ * - Persists locale, replyLanguageMode, privacyMode, and quota in DO state (zero AsyncLocalStorage).
+ * - Enforces room-name tenant isolation, burst rate limits, and atomic daily quotas on fresh turns.
  * - Uses AI SDK v7 streamText + toolApproval for deterministic server-side Tier 0-3 HITL.
  */
 export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 	override chatStreamStallTimeoutMs = 60_000;
+	private clientIp = "unknown";
+	private lastExpiryCheckMs = 0;
 
 	override initialState: ExecutiveAgentState = {
 		locale: "en",
@@ -36,10 +59,87 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 		privacyMode: "standard",
 	};
 
+	private resolveClientIp(): string {
+		if (this.clientIp !== "unknown") {
+			return this.clientIp;
+		}
+		for (const conn of this.getConnections<{ clientIp?: string }>()) {
+			const stateIp = conn.state?.clientIp;
+			if (stateIp && stateIp !== "unknown") {
+				this.clientIp = stateIp;
+				return stateIp;
+			}
+		}
+		return "unknown";
+	}
+
+	private async ensureExpiryAlarm(): Promise<void> {
+		const nowMs = Date.now();
+		if (nowMs - this.lastExpiryCheckMs < EXPIRY_CHECK_THROTTLE_MS) {
+			return;
+		}
+		this.lastExpiryCheckMs = nowMs;
+
+		const nowSec = Math.floor(nowMs / 1000);
+		const ttlSec = WORKSPACE_TTL_HOURS * 3600;
+		const halfTtlSec = Math.floor(ttlSec / 2);
+
+		const existing = this.getSchedules({ type: "delayed" }).filter(
+			(s) => s.callback === "expireSession",
+		);
+		const validSchedule = existing.find(
+			(s) => s.type === "delayed" && s.time - nowSec >= halfTtlSec,
+		);
+		if (validSchedule) {
+			return;
+		}
+
+		for (const sched of existing) {
+			await this.cancelSchedule(sched.id);
+		}
+		await this.schedule(ttlSec, "expireSession", {});
+	}
+
+	async expireSession(): Promise<void> {
+		await this.destroy();
+	}
+
+	override onConnect(connection: Connection, ctx: ConnectionContext): void {
+		const ip =
+			ctx.request.headers.get("x-client-ip")?.trim() ||
+			ctx.request.headers.get("cf-connecting-ip")?.trim() ||
+			"unknown";
+		this.clientIp = ip || "unknown";
+		connection.setState({ clientIp: this.clientIp });
+		void this.ensureExpiryAlarm().catch(() => {});
+	}
+
+	private buildLimitStreamResponse(notice: ChatLimitNotice): Response {
+		const stream = createUIMessageStream({
+			execute: ({ writer }) => {
+				writer.write({
+					type: "data-limit",
+					data: notice,
+					transient: true,
+				});
+			},
+		});
+		return createUIMessageStreamResponse({ stream });
+	}
+
 	override async onChatMessage(
 		onFinish: GenerateTextOnFinishCallback<ToolSet>,
 		options?: OnChatMessageOptions,
 	): Promise<Response | undefined> {
+		const room = parseAgentRoomName(this.name);
+		if (!room) {
+			return new Response(JSON.stringify({ ok: false, error: "forbidden_room" }), {
+				status: 403,
+				headers: { "content-type": "application/json; charset=utf-8" },
+			});
+		}
+		const { workspaceId, threadId } = room;
+
 		const parsedBody = ChatBodyOptionsSchema.safeParse(options?.body ?? {});
 		const currentState = this.state ?? this.initialState;
 		const locale =
@@ -53,23 +153,94 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 				? parsedBody.data.privacyMode
 				: currentState.privacyMode;
 
-		if (
+		const lastMessage = this.messages[this.messages.length - 1];
+		const isFreshUserTurn = options?.continuation !== true && lastMessage?.role === "user";
+		const clientIp = this.resolveClientIp();
+
+		if (isFreshUserTurn) {
+			const userText = lastMessage.parts
+				.filter(
+					(p): p is { type: "text"; text: string } =>
+						p.type === "text" && typeof p.text === "string",
+				)
+				.map((p) => p.text)
+				.join("");
+
+			const attachmentCount = (userText.match(ATTACHMENT_MARKER_COUNT_RE) ?? []).length;
+			if (attachmentCount > MAX_ATTACHMENTS_PER_TURN) {
+				return this.buildLimitStreamResponse({
+					code: "TOO_MANY_ATTACHMENTS",
+					limit: MAX_ATTACHMENTS_PER_TURN,
+				});
+			}
+			const strippedText = userText.replace(ATTACHMENT_MARKER_LINE_RE, "").trim();
+			if (
+				strippedText.length > MAX_CHAT_MESSAGE_CHARS ||
+				userText.length > MAX_CHAT_MESSAGE_CHARS + MAX_ATTACHMENTS_PER_TURN * 300
+			) {
+				return this.buildLimitStreamResponse({
+					code: "MESSAGE_TOO_LONG",
+					limit: MAX_CHAT_MESSAGE_CHARS,
+				});
+			}
+
+			const burst = await checkChatBurstLimits(this.env, workspaceId, clientIp);
+			if (!burst.allowed) {
+				return this.buildLimitStreamResponse({
+					code: "RATE_LIMITED",
+					retryAfterSec: burst.retryAfterSec ?? 10,
+				});
+			}
+
+			const reserved = await reserveChatTurn(this.env.DB, workspaceId, MAX_DAILY_CHAT_TURNS);
+			this.setState({
+				locale,
+				replyLanguageMode,
+				privacyMode,
+				quota: reserved.quota,
+			});
+			if (!reserved.allowed) {
+				return this.buildLimitStreamResponse({
+					code: "DAILY_CHAT_QUOTA_EXCEEDED",
+					resetAt: reserved.quota.resetAt,
+					used: reserved.quota.chatTurnsUsed,
+					limit: reserved.quota.chatTurnsLimit,
+				});
+			}
+
+			void this.ensureExpiryAlarm().catch(() => {});
+			void touchWorkspaceIfStale(this.env.DB, workspaceId).catch(() => {});
+		} else if (
 			locale !== currentState.locale ||
 			replyLanguageMode !== currentState.replyLanguageMode ||
 			privacyMode !== currentState.privacyMode
 		) {
-			this.setState({ locale, replyLanguageMode, privacyMode });
+			this.setState({
+				...currentState,
+				locale,
+				replyLanguageMode,
+				privacyMode,
+			});
 		}
 
 		const [{ tools, enabledPluginIds, readyPluginIds }, knowledgeManifest] = await Promise.all([
 			getEnabledPluginTools(this.env.DB, {
 				env: this.env,
 				locale,
+				workspaceId,
 				replyLanguageMode,
-				sessionId: this.name,
+				sessionId: threadId,
 			}),
-			loadKnowledgeManifest(this.env.DB).catch(() => undefined),
+			loadKnowledgeManifest(this.env.DB, workspaceId).catch(() => undefined),
 		]);
+
+		// Overlay KB tools with verified clientIp so chat-triggered ingestion enforces RL_UPLOAD_IP accurately.
+		if (enabledPluginIds.includes("knowledge-hub")) {
+			Object.assign(
+				tools,
+				createKbTools(this.env, locale, replyLanguageMode, threadId, workspaceId, clientIp),
+			);
+		}
 
 		const system = buildSystemPrompt({
 			locale,
@@ -86,6 +257,7 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 			privacyMode,
 			turnAttributes: {
 				sessionId,
+				userId: workspaceId,
 				tags: [
 					`locale:${locale}`,
 					`privacy:${privacyMode}`,
@@ -99,7 +271,12 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 			},
 		});
 		const sanitized = stripHistoricalBase64Payloads(this.messages);
-		const hydrated = await hydrateLatestTurnR2Attachments(sanitized, this.env.KB_BUCKET, this.name);
+		const hydrated = await hydrateLatestTurnR2Attachments(
+			sanitized,
+			this.env.KB_BUCKET,
+			threadId,
+			workspaceId,
+		);
 		const modelMessages = await convertToModelMessages(hydrated);
 		const db = this.env.DB;
 		const ctx = this.ctx;
@@ -118,11 +295,24 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 					}
 				};
 
+				const emitLimit = (notice: ChatLimitNotice) => {
+					try {
+						writer.write({
+							type: "data-limit",
+							data: notice,
+							transient: true,
+						});
+					} catch {
+						// stream already closed
+					}
+				};
+
 				emitStatus("trace_thinking");
 
 				const result = telemetry.withAttributes(
 					{
 						sessionId,
+						userId: workspaceId,
 						tags: [
 							`locale:${locale}`,
 							`privacy:${privacyMode}`,
@@ -145,6 +335,7 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 							},
 							toolChoice: "auto",
 							maxOutputTokens: 2048,
+							maxRetries: 0,
 							stopWhen: stepCountIs(MAX_AGENT_STEPS),
 							prepareStep: ({ stepNumber }) =>
 								prepareAgentStep({
@@ -171,6 +362,7 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 							toolApproval: async ({ toolCall }) => {
 								const evaluation = await evaluateToolHitlPolicy(toolCall.toolName, toolCall.input, {
 									db,
+									workspaceId,
 								});
 								if (evaluation.decision === "user-approval") {
 									return {
@@ -180,8 +372,14 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 								}
 								return evaluation.decision;
 							},
-							onError: () => {
+							onError: ({ error }) => {
 								void telemetry.flush(ctx);
+								if (isUpstreamCapacityError(error)) {
+									emitLimit({
+										code: "DEMO_CAPACITY_REACHED",
+										resetAt: getNextUtcMidnightIso(),
+									});
+								}
 							},
 							onFinish: async (event) => {
 								await onFinish(event);
@@ -194,6 +392,9 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 			},
 			onError: (err) => {
 				void telemetry.flush(ctx);
+				if (isUpstreamCapacityError(err)) {
+					return "DEMO_CAPACITY_REACHED";
+				}
 				return err instanceof Error ? err.message : "stream_error";
 			},
 		});

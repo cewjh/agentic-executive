@@ -1,4 +1,9 @@
 import type { z } from "zod";
+import {
+	DEFAULT_WORKSPACE_ID,
+	MAX_WORKSPACE_TASKS,
+	MAX_WORKSPACE_USERS,
+} from "../../shared/constants";
 import type {
 	CreateTaskInputSchema,
 	CreateUserInputSchema,
@@ -144,17 +149,40 @@ function makeFallbackTaskKey(): string {
 	return `TSK-${crypto.randomUUID().slice(0, 6).toLocaleUpperCase("en-US")}`;
 }
 
-async function allocateTaskKeys(db: D1Database, count: number): Promise<string[]> {
+async function countActiveTasks(db: D1Database, workspaceId: string): Promise<number> {
+	const row = await db
+		.prepare(
+			"SELECT COUNT(*) AS count FROM tasks WHERE workspace_id = ? AND record_state = 'active'",
+		)
+		.bind(workspaceId)
+		.first<{ count: number }>();
+	return row?.count ?? 0;
+}
+
+async function countActiveUsersInWorkspace(db: D1Database, workspaceId: string): Promise<number> {
+	const row = await db
+		.prepare("SELECT COUNT(*) AS count FROM users WHERE workspace_id = ? AND status = 'active'")
+		.bind(workspaceId)
+		.first<{ count: number }>();
+	return row?.count ?? 0;
+}
+
+async function allocateTaskKeys(
+	db: D1Database,
+	count: number,
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<string[]> {
 	if (count <= 0) return [];
+	const counterName = `task_key:${workspaceId}`;
 	for (let attempt = 0; attempt < 3; attempt++) {
 		try {
 			const row = await db
 				.prepare(
-					`INSERT INTO counters (name, value) VALUES ('task_key', 100 + ?)
+					`INSERT INTO counters (name, value) VALUES (?, 100 + ?)
 					 ON CONFLICT(name) DO UPDATE SET value = value + ?
 					 RETURNING value`,
 				)
-				.bind(count, count)
+				.bind(counterName, count, count)
 				.first<{ value: number }>();
 			if (!row || typeof row.value !== "number") {
 				throw new Error("counter_allocation_failed");
@@ -173,21 +201,29 @@ async function allocateTaskKeys(db: D1Database, count: number): Promise<string[]
 	throw new Error("counter_allocation_failed");
 }
 
-export async function listUsers(db: D1Database): Promise<User[]> {
+export async function listUsers(
+	db: D1Database,
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<User[]> {
 	const res = await db
 		.prepare(
-			"SELECT id, name, email, role, department, weekly_capacity_hours, avatar_initials, status, created_at, updated_at FROM users WHERE status = 'active' ORDER BY name ASC LIMIT 200",
+			"SELECT id, name, email, role, department, weekly_capacity_hours, avatar_initials, status, created_at, updated_at FROM users WHERE workspace_id = ? AND status = 'active' ORDER BY name ASC LIMIT 200",
 		)
+		.bind(workspaceId)
 		.all<UserRow>();
 	return res.results.map(mapUser);
 }
 
-export async function getUserById(db: D1Database, id: string): Promise<User | null> {
+export async function getUserById(
+	db: D1Database,
+	id: string,
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<User | null> {
 	const row = await db
 		.prepare(
-			"SELECT id, name, email, role, department, weekly_capacity_hours, avatar_initials, status, created_at, updated_at FROM users WHERE id = ?",
+			"SELECT id, name, email, role, department, weekly_capacity_hours, avatar_initials, status, created_at, updated_at FROM users WHERE id = ? AND workspace_id = ?",
 		)
-		.bind(id)
+		.bind(id, workspaceId)
 		.first<UserRow>();
 	return row ? mapUser(row) : null;
 }
@@ -196,14 +232,20 @@ export async function createUser(
 	db: D1Database,
 	input: z.infer<typeof CreateUserInputSchema>,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ user: User; auditId: string }> {
 	const normalizedEmail = input.email.trim().toLowerCase();
 	const existing = await db
-		.prepare("SELECT id FROM users WHERE lower(email) = ?")
-		.bind(normalizedEmail)
+		.prepare("SELECT id FROM users WHERE workspace_id = ? AND lower(email) = ?")
+		.bind(workspaceId, normalizedEmail)
 		.first<{ id: string }>();
 	if (existing) {
 		throw new WorkspaceServiceError(409, "email_already_exists");
+	}
+
+	const activeCount = await countActiveUsersInWorkspace(db, workspaceId);
+	if (activeCount >= MAX_WORKSPACE_USERS) {
+		throw new WorkspaceServiceError(409, "WORKSPACE_USER_LIMIT_REACHED");
 	}
 
 	const id = makeId("u");
@@ -225,11 +267,12 @@ export async function createUser(
 	await db.batch([
 		db
 			.prepare(
-				`INSERT INTO users (id, name, email, role, department, weekly_capacity_hours, avatar_initials, status, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+				`INSERT INTO users (id, workspace_id, name, email, role, department, weekly_capacity_hours, avatar_initials, status, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
 			)
 			.bind(
 				user.id,
+				workspaceId,
 				user.name,
 				user.email,
 				user.role,
@@ -241,10 +284,17 @@ export async function createUser(
 			),
 		db
 			.prepare(
-				`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'user', ?, 'user_create', NULL, ?, NULL, 'team_created_toast', ?, ?)`,
+				`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'user', ?, 'user_create', NULL, ?, NULL, 'team_created_toast', ?, ?)`,
 			)
-			.bind(auditId, user.id, JSON.stringify(user), JSON.stringify({ name: user.name }), ts),
+			.bind(
+				auditId,
+				workspaceId,
+				user.id,
+				JSON.stringify(user),
+				JSON.stringify({ name: user.name }),
+				ts,
+			),
 	]);
 
 	return { user, auditId };
@@ -255,8 +305,9 @@ export async function updateUser(
 	id: string,
 	input: z.infer<typeof UpdateUserInputSchema>,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ user: User; auditId: string }> {
-	const prev = await getUserById(db, id);
+	const prev = await getUserById(db, id, workspaceId);
 	if (prev?.status !== "active") {
 		throw new WorkspaceServiceError(404, "user_not_found");
 	}
@@ -264,8 +315,8 @@ export async function updateUser(
 	const nextEmail = input.email ? input.email.trim().toLowerCase() : prev.email;
 	if (nextEmail !== prev.email) {
 		const dup = await db
-			.prepare("SELECT id FROM users WHERE lower(email) = ? AND id != ?")
-			.bind(nextEmail, id)
+			.prepare("SELECT id FROM users WHERE workspace_id = ? AND lower(email) = ? AND id != ?")
+			.bind(workspaceId, nextEmail, id)
 			.first<{ id: string }>();
 		if (dup) {
 			throw new WorkspaceServiceError(409, "email_already_exists");
@@ -290,7 +341,7 @@ export async function updateUser(
 		db
 			.prepare(
 				`UPDATE users SET name = ?, email = ?, role = ?, department = ?, weekly_capacity_hours = ?, avatar_initials = ?, updated_at = ?
-				 WHERE id = ?`,
+				 WHERE id = ? AND workspace_id = ?`,
 			)
 			.bind(
 				updated.name,
@@ -301,14 +352,16 @@ export async function updateUser(
 				updated.avatarInitials,
 				ts,
 				id,
+				workspaceId,
 			),
 		db
 			.prepare(
-				`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'user', ?, 'user_update', ?, ?, NULL, 'team_updated_toast', ?, ?)`,
+				`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'user', ?, 'user_update', ?, ?, NULL, 'team_updated_toast', ?, ?)`,
 			)
 			.bind(
 				auditId,
+				workspaceId,
 				id,
 				JSON.stringify(prev),
 				JSON.stringify(updated),
@@ -332,9 +385,10 @@ export async function listTasks(
 	db: D1Database,
 	filters: TaskFilters = {},
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<TaskWithDerived[]> {
-	const clauses: string[] = ["record_state = 'active'"];
-	const params: Array<string | number> = [];
+	const clauses: string[] = ["workspace_id = ?", "record_state = 'active'"];
+	const params: Array<string | number> = [workspaceId];
 
 	if (filters.status) {
 		clauses.push("status = ?");
@@ -377,12 +431,17 @@ export async function listTasks(
 	return filters.overdueOnly ? enriched.filter((t) => t.isOverdue) : enriched;
 }
 
-export async function getTaskById(db: D1Database, id: string): Promise<Task | null> {
+export async function getTaskById(
+	db: D1Database,
+	id: string,
+	_now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<Task | null> {
 	const row = await db
 		.prepare(
-			"SELECT id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at FROM tasks WHERE id = ?",
+			"SELECT id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at FROM tasks WHERE id = ? AND workspace_id = ?",
 		)
-		.bind(id)
+		.bind(id, workspaceId)
 		.first<TaskRow>();
 	return row ? mapTask(row) : null;
 }
@@ -391,9 +450,15 @@ export async function createTask(
 	db: D1Database,
 	input: z.infer<typeof CreateTaskInputSchema>,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ task: TaskWithDerived; auditId: string }> {
+	const activeTaskCount = await countActiveTasks(db, workspaceId);
+	if (activeTaskCount >= MAX_WORKSPACE_TASKS) {
+		throw new WorkspaceServiceError(409, "WORKSPACE_TASK_LIMIT_REACHED");
+	}
+
 	if (input.assigneeId) {
-		const assignee = await getUserById(db, input.assigneeId);
+		const assignee = await getUserById(db, input.assigneeId, workspaceId);
 		if (assignee?.status !== "active") {
 			throw new WorkspaceServiceError(400, "invalid_assignee");
 		}
@@ -407,7 +472,7 @@ export async function createTask(
 		const key =
 			explicitKey ??
 			(attempt < 4
-				? ((await allocateTaskKeys(db, 1))[0] ?? makeFallbackTaskKey())
+				? ((await allocateTaskKeys(db, 1, workspaceId))[0] ?? makeFallbackTaskKey())
 				: makeFallbackTaskKey());
 		const task: Task = {
 			id,
@@ -429,11 +494,12 @@ export async function createTask(
 			await db.batch([
 				db
 					.prepare(
-						`INSERT INTO tasks (id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+						`INSERT INTO tasks (id, workspace_id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
 					)
 					.bind(
 						task.id,
+						workspaceId,
 						task.key,
 						task.title,
 						task.description,
@@ -447,10 +513,17 @@ export async function createTask(
 					),
 				db
 					.prepare(
-						`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'task', ?, 'task_create', NULL, ?, NULL, 'task_created_toast', ?, ?)`,
+						`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'task', ?, 'task_create', NULL, ?, NULL, 'task_created_toast', ?, ?)`,
 					)
-					.bind(auditId, task.id, JSON.stringify(task), JSON.stringify({ key: task.key }), ts),
+					.bind(
+						auditId,
+						workspaceId,
+						task.id,
+						JSON.stringify(task),
+						JSON.stringify({ key: task.key }),
+						ts,
+					),
 			]);
 			return { task: enrichTask(task, getTodayUtcISO(now)), auditId };
 		} catch (err) {
@@ -475,9 +548,15 @@ export async function createTasksBulk(
 	db: D1Database,
 	items: ReadonlyArray<z.infer<typeof CreateTaskInputSchema>>,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ createdCount: number; tasks: TaskWithDerived[]; auditIds: string[] }> {
 	if (items.length === 0) {
 		return { createdCount: 0, tasks: [], auditIds: [] };
+	}
+
+	const currentActive = await countActiveTasks(db, workspaceId);
+	if (currentActive + items.length > MAX_WORKSPACE_TASKS) {
+		throw new WorkspaceServiceError(409, "WORKSPACE_TASK_LIMIT_REACHED");
 	}
 
 	const explicitKeys: string[] = [];
@@ -497,7 +576,9 @@ export async function createTasksBulk(
 		...new Set(items.map((item) => item.assigneeId).filter((uid): uid is string => uid !== null)),
 	];
 	if (uniqueAssigneeIds.length > 0) {
-		const assignees = await Promise.all(uniqueAssigneeIds.map((uid) => getUserById(db, uid)));
+		const assignees = await Promise.all(
+			uniqueAssigneeIds.map((uid) => getUserById(db, uid, workspaceId)),
+		);
 		if (assignees.some((u) => u?.status !== "active")) {
 			throw new WorkspaceServiceError(400, "invalid_assignee");
 		}
@@ -511,7 +592,7 @@ export async function createTasksBulk(
 		const autoKeys =
 			autoCount > 0
 				? attempt < 4
-					? await allocateTaskKeys(db, autoCount)
+					? await allocateTaskKeys(db, autoCount, workspaceId)
 					: Array.from({ length: autoCount }, () => makeFallbackTaskKey())
 				: [];
 
@@ -546,11 +627,12 @@ export async function createTasksBulk(
 			stmts.push(
 				db
 					.prepare(
-						`INSERT INTO tasks (id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+						`INSERT INTO tasks (id, workspace_id, key, title, description, status, priority, assignee_id, estimated_hours, due_date, record_state, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
 					)
 					.bind(
 						task.id,
+						workspaceId,
 						task.key,
 						task.title,
 						task.description,
@@ -564,10 +646,17 @@ export async function createTasksBulk(
 					),
 				db
 					.prepare(
-						`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'task', ?, 'task_create', NULL, ?, NULL, 'task_created_toast', ?, ?)`,
+						`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'task', ?, 'task_create', NULL, ?, NULL, 'task_created_toast', ?, ?)`,
 					)
-					.bind(auditId, task.id, JSON.stringify(task), JSON.stringify({ key: task.key }), ts),
+					.bind(
+						auditId,
+						workspaceId,
+						task.id,
+						JSON.stringify(task),
+						JSON.stringify({ key: task.key }),
+						ts,
+					),
 			);
 		}
 
@@ -586,8 +675,10 @@ export async function createTasksBulk(
 				if (explicitKeys.length > 0) {
 					const placeholders = explicitKeys.map(() => "?").join(", ");
 					const clash = await db
-						.prepare(`SELECT key FROM tasks WHERE key IN (${placeholders}) LIMIT 1`)
-						.bind(...explicitKeys)
+						.prepare(
+							`SELECT key FROM tasks WHERE workspace_id = ? AND key IN (${placeholders}) LIMIT 1`,
+						)
+						.bind(workspaceId, ...explicitKeys)
 						.first<{ key: string }>();
 					if (clash) {
 						throw new WorkspaceServiceError(409, "key_already_exists");
@@ -614,13 +705,14 @@ export async function updateTask(
 	id: string,
 	input: z.infer<typeof UpdateTaskInputSchema>,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ task: TaskWithDerived; auditId: string }> {
-	const prev = await getTaskById(db, id);
+	const prev = await getTaskById(db, id, now, workspaceId);
 	if (prev?.recordState !== "active") {
 		throw new WorkspaceServiceError(404, "task_not_found");
 	}
 	if (input.assigneeId !== undefined && input.assigneeId !== null) {
-		const assignee = await getUserById(db, input.assigneeId);
+		const assignee = await getUserById(db, input.assigneeId, workspaceId);
 		if (assignee?.status !== "active") {
 			throw new WorkspaceServiceError(400, "invalid_assignee");
 		}
@@ -644,7 +736,7 @@ export async function updateTask(
 		db
 			.prepare(
 				`UPDATE tasks SET title = ?, description = ?, status = ?, priority = ?, assignee_id = ?, estimated_hours = ?, due_date = ?, updated_at = ?
-				 WHERE id = ?`,
+				 WHERE id = ? AND workspace_id = ?`,
 			)
 			.bind(
 				updated.title,
@@ -656,14 +748,16 @@ export async function updateTask(
 				updated.dueDate,
 				ts,
 				id,
+				workspaceId,
 			),
 		db
 			.prepare(
-				`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'task', ?, 'task_update', ?, ?, NULL, 'task_updated_toast', ?, ?)`,
+				`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'task', ?, 'task_update', ?, ?, NULL, 'task_updated_toast', ?, ?)`,
 			)
 			.bind(
 				auditId,
+				workspaceId,
 				id,
 				JSON.stringify(prev),
 				JSON.stringify(updated),
@@ -679,8 +773,9 @@ export async function softDeleteTask(
 	db: D1Database,
 	id: string,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ task: Task; auditId: string }> {
-	const prev = await getTaskById(db, id);
+	const prev = await getTaskById(db, id, now, workspaceId);
 	if (prev?.recordState !== "active") {
 		throw new WorkspaceServiceError(404, "task_not_found");
 	}
@@ -691,15 +786,18 @@ export async function softDeleteTask(
 
 	await db.batch([
 		db
-			.prepare("UPDATE tasks SET record_state = 'deleted', updated_at = ? WHERE id = ?")
-			.bind(ts, id),
+			.prepare(
+				"UPDATE tasks SET record_state = 'deleted', updated_at = ? WHERE id = ? AND workspace_id = ?",
+			)
+			.bind(ts, id, workspaceId),
 		db
 			.prepare(
-				`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'task', ?, 'task_delete', ?, ?, NULL, 'task_deleted_toast', ?, ?)`,
+				`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'task', ?, 'task_delete', ?, ?, NULL, 'task_deleted_toast', ?, ?)`,
 			)
 			.bind(
 				auditId,
+				workspaceId,
 				id,
 				JSON.stringify(prev),
 				JSON.stringify(deleted),
@@ -714,9 +812,13 @@ export async function softDeleteTask(
 export async function getWorkspaceWorkload(
 	db: D1Database,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<WorkloadResponse> {
 	const todayISO = getTodayUtcISO(now);
-	const [users, tasks] = await Promise.all([listUsers(db), listTasks(db, {}, now)]);
+	const [users, tasks] = await Promise.all([
+		listUsers(db, workspaceId),
+		listTasks(db, {}, now, workspaceId),
+	]);
 
 	const members = users
 		.map((user) => ({
@@ -741,14 +843,18 @@ export async function getUserDeletePreview(
 	db: D1Database,
 	userId: string,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<DeleteUserPreview> {
-	const user = await getUserById(db, userId);
+	const user = await getUserById(db, userId, workspaceId);
 	if (user?.status !== "active") {
 		throw new WorkspaceServiceError(404, "user_not_found");
 	}
 
 	const todayISO = getTodayUtcISO(now);
-	const [users, tasks] = await Promise.all([listUsers(db), listTasks(db, {}, now)]);
+	const [users, tasks] = await Promise.all([
+		listUsers(db, workspaceId),
+		listTasks(db, {}, now, workspaceId),
+	]);
 	const userOpenTasks = tasks.filter(
 		(t) => t.assigneeId === userId && t.status !== "done" && t.status !== "cancelled",
 	);
@@ -777,8 +883,9 @@ export async function removeUser(
 	userId: string,
 	input: z.infer<typeof RemoveUserInputSchema>,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ user: User; affectedTaskIds: string[]; auditId: string; reversible: boolean }> {
-	const prev = await getUserById(db, userId);
+	const prev = await getUserById(db, userId, workspaceId);
 	if (prev?.status !== "active") {
 		throw new WorkspaceServiceError(404, "user_not_found");
 	}
@@ -787,7 +894,7 @@ export async function removeUser(
 		if (!input.reassignToUserId || input.reassignToUserId === userId) {
 			throw new WorkspaceServiceError(400, "invalid_reassign_target");
 		}
-		const target = await getUserById(db, input.reassignToUserId);
+		const target = await getUserById(db, input.reassignToUserId, workspaceId);
 		if (target?.status !== "active") {
 			throw new WorkspaceServiceError(400, "invalid_reassign_target");
 		}
@@ -795,9 +902,9 @@ export async function removeUser(
 
 	const assignedRows = await db
 		.prepare(
-			"SELECT id, status, assignee_id, record_state FROM tasks WHERE assignee_id = ? AND record_state = 'active' LIMIT 200",
+			"SELECT id, status, assignee_id, record_state FROM tasks WHERE workspace_id = ? AND assignee_id = ? AND record_state = 'active' LIMIT 200",
 		)
-		.bind(userId)
+		.bind(workspaceId, userId)
 		.all<{
 			id: string;
 			status: TaskStatus;
@@ -820,24 +927,28 @@ export async function removeUser(
 
 	stmts.push(
 		db
-			.prepare("UPDATE users SET status = ?, updated_at = ? WHERE id = ?")
-			.bind(nextStatus, ts, userId),
+			.prepare("UPDATE users SET status = ?, updated_at = ? WHERE id = ? AND workspace_id = ?")
+			.bind(nextStatus, ts, userId, workspaceId),
 	);
 
 	if (input.mode === "reassign_and_archive" && input.reassignToUserId) {
 		for (const tid of openTaskIds) {
 			stmts.push(
 				db
-					.prepare("UPDATE tasks SET assignee_id = ?, updated_at = ? WHERE id = ?")
-					.bind(input.reassignToUserId, ts, tid),
+					.prepare(
+						"UPDATE tasks SET assignee_id = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+					)
+					.bind(input.reassignToUserId, ts, tid, workspaceId),
 			);
 		}
 	} else if (input.mode === "archive_only") {
 		for (const tid of openTaskIds) {
 			stmts.push(
 				db
-					.prepare("UPDATE tasks SET assignee_id = NULL, updated_at = ? WHERE id = ?")
-					.bind(ts, tid),
+					.prepare(
+						"UPDATE tasks SET assignee_id = NULL, updated_at = ? WHERE id = ? AND workspace_id = ?",
+					)
+					.bind(ts, tid, workspaceId),
 			);
 		}
 	} else {
@@ -845,15 +956,19 @@ export async function removeUser(
 		for (const tid of openTaskIds) {
 			stmts.push(
 				db
-					.prepare("UPDATE tasks SET record_state = 'deleted', updated_at = ? WHERE id = ?")
-					.bind(ts, tid),
+					.prepare(
+						"UPDATE tasks SET record_state = 'deleted', updated_at = ? WHERE id = ? AND workspace_id = ?",
+					)
+					.bind(ts, tid, workspaceId),
 			);
 		}
 		for (const tid of closedTaskIds) {
 			stmts.push(
 				db
-					.prepare("UPDATE tasks SET assignee_id = NULL, updated_at = ? WHERE id = ?")
-					.bind(ts, tid),
+					.prepare(
+						"UPDATE tasks SET assignee_id = NULL, updated_at = ? WHERE id = ? AND workspace_id = ?",
+					)
+					.bind(ts, tid, workspaceId),
 			);
 		}
 	}
@@ -868,11 +983,12 @@ export async function removeUser(
 	stmts.push(
 		db
 			.prepare(
-				`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'user', ?, ?, ?, ?, NULL, 'team_removed_toast', ?, ?)`,
+				`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'user', ?, ?, ?, ?, NULL, 'team_removed_toast', ?, ?)`,
 			)
 			.bind(
 				auditId,
+				workspaceId,
 				userId,
 				action,
 				JSON.stringify({ user: prev, openTaskIds, closedTaskIds }),
@@ -895,12 +1011,13 @@ export async function undoAuditAction(
 	db: D1Database,
 	auditId: string,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<UndoResponse> {
 	const audit = await db
 		.prepare(
-			"SELECT id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at FROM audit_actions WHERE id = ?",
+			"SELECT id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at FROM audit_actions WHERE id = ? AND workspace_id = ?",
 		)
-		.bind(auditId)
+		.bind(auditId, workspaceId)
 		.first<AuditRow>();
 
 	if (!audit) {
@@ -919,19 +1036,33 @@ export async function undoAuditAction(
 	if (audit.action === "task_create") {
 		stmts.push(
 			db
-				.prepare("UPDATE tasks SET record_state = 'deleted', updated_at = ? WHERE id = ?")
-				.bind(ts, audit.entity_id),
+				.prepare(
+					"UPDATE tasks SET record_state = 'deleted', updated_at = ? WHERE id = ? AND workspace_id = ?",
+				)
+				.bind(ts, audit.entity_id, workspaceId),
 		);
 	} else if (audit.action === "task_update" || audit.action === "task_delete") {
 		if (!audit.previous_state_json) {
 			throw new WorkspaceServiceError(400, "missing_previous_state");
 		}
 		const prev = JSON.parse(audit.previous_state_json) as Task;
+		if (prev.recordState === "active") {
+			const current = await db
+				.prepare("SELECT record_state FROM tasks WHERE id = ? AND workspace_id = ?")
+				.bind(prev.id, workspaceId)
+				.first<{ record_state: RecordState }>();
+			if (current?.record_state === "deleted") {
+				const activeTaskCount = await countActiveTasks(db, workspaceId);
+				if (activeTaskCount >= MAX_WORKSPACE_TASKS) {
+					throw new WorkspaceServiceError(409, "WORKSPACE_TASK_LIMIT_REACHED");
+				}
+			}
+		}
 		stmts.push(
 			db
 				.prepare(
 					`UPDATE tasks SET title = ?, description = ?, status = ?, priority = ?, assignee_id = ?, estimated_hours = ?, due_date = ?, record_state = ?, updated_at = ?
-					 WHERE id = ?`,
+					 WHERE id = ? AND workspace_id = ?`,
 				)
 				.bind(
 					prev.title,
@@ -944,24 +1075,39 @@ export async function undoAuditAction(
 					prev.recordState,
 					ts,
 					prev.id,
+					workspaceId,
 				),
 		);
 	} else if (audit.action === "user_create") {
 		stmts.push(
 			db
-				.prepare("UPDATE users SET status = 'archived', updated_at = ? WHERE id = ?")
-				.bind(ts, audit.entity_id),
+				.prepare(
+					"UPDATE users SET status = 'archived', updated_at = ? WHERE id = ? AND workspace_id = ?",
+				)
+				.bind(ts, audit.entity_id, workspaceId),
 		);
 	} else if (audit.action === "user_update") {
 		if (!audit.previous_state_json) {
 			throw new WorkspaceServiceError(400, "missing_previous_state");
 		}
 		const prev = JSON.parse(audit.previous_state_json) as User;
+		if (prev.status === "active") {
+			const current = await db
+				.prepare("SELECT status FROM users WHERE id = ? AND workspace_id = ?")
+				.bind(prev.id, workspaceId)
+				.first<{ status: UserStatus }>();
+			if (current && current.status !== "active") {
+				const activeUserCount = await countActiveUsersInWorkspace(db, workspaceId);
+				if (activeUserCount >= MAX_WORKSPACE_USERS) {
+					throw new WorkspaceServiceError(409, "WORKSPACE_USER_LIMIT_REACHED");
+				}
+			}
+		}
 		stmts.push(
 			db
 				.prepare(
 					`UPDATE users SET name = ?, email = ?, role = ?, department = ?, weekly_capacity_hours = ?, avatar_initials = ?, status = ?, updated_at = ?
-					 WHERE id = ?`,
+					 WHERE id = ? AND workspace_id = ?`,
 				)
 				.bind(
 					prev.name,
@@ -973,6 +1119,7 @@ export async function undoAuditAction(
 					prev.status,
 					ts,
 					prev.id,
+					workspaceId,
 				),
 		);
 	} else if (audit.action === "user_reassign_and_archive" || audit.action === "user_archive_only") {
@@ -980,28 +1127,55 @@ export async function undoAuditAction(
 			throw new WorkspaceServiceError(400, "missing_previous_state");
 		}
 		const prev = JSON.parse(audit.previous_state_json) as { user: User; openTaskIds: string[] };
+		const current = await db
+			.prepare("SELECT status FROM users WHERE id = ? AND workspace_id = ?")
+			.bind(prev.user.id, workspaceId)
+			.first<{ status: UserStatus }>();
+		if (current && current.status !== "active") {
+			const activeUserCount = await countActiveUsersInWorkspace(db, workspaceId);
+			if (activeUserCount >= MAX_WORKSPACE_USERS) {
+				throw new WorkspaceServiceError(409, "WORKSPACE_USER_LIMIT_REACHED");
+			}
+		}
 		stmts.push(
 			db
-				.prepare("UPDATE users SET status = 'active', updated_at = ? WHERE id = ?")
-				.bind(ts, prev.user.id),
+				.prepare(
+					"UPDATE users SET status = 'active', updated_at = ? WHERE id = ? AND workspace_id = ?",
+				)
+				.bind(ts, prev.user.id, workspaceId),
 		);
 		for (const tid of prev.openTaskIds) {
 			stmts.push(
 				db
-					.prepare("UPDATE tasks SET assignee_id = ?, updated_at = ? WHERE id = ?")
-					.bind(prev.user.id, ts, tid),
+					.prepare(
+						"UPDATE tasks SET assignee_id = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+					)
+					.bind(prev.user.id, ts, tid, workspaceId),
 			);
 		}
 	} else {
 		throw new WorkspaceServiceError(400, "unsupported_undo_action");
 	}
 
-	stmts.push(
-		db
-			.prepare("UPDATE audit_actions SET undone_at = ? WHERE id = ? AND undone_at IS NULL")
-			.bind(ts, audit.id),
-	);
-	await db.batch(stmts);
+	const claim = await db
+		.prepare(
+			"UPDATE audit_actions SET undone_at = ? WHERE id = ? AND workspace_id = ? AND undone_at IS NULL",
+		)
+		.bind(ts, audit.id, workspaceId)
+		.run();
+	if ((claim.meta?.changes ?? 0) === 0) {
+		throw new WorkspaceServiceError(409, "already_undone");
+	}
+	try {
+		await db.batch(stmts);
+	} catch (err) {
+		await db
+			.prepare("UPDATE audit_actions SET undone_at = NULL WHERE id = ? AND workspace_id = ?")
+			.bind(audit.id, workspaceId)
+			.run()
+			.catch(() => undefined);
+		throw err;
+	}
 
 	return {
 		ok: true,

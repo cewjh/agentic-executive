@@ -1,5 +1,5 @@
 import type { ToolSet } from "ai";
-import type { PluginId } from "../shared/constants";
+import { DEFAULT_WORKSPACE_ID, type PluginId } from "../shared/constants";
 import type { PluginSummary } from "../shared/types";
 import type { AppEnv } from "../worker/env";
 import type { ExecutivePlugin, PluginContext } from "./contract";
@@ -21,9 +21,16 @@ interface InstalledPluginRow {
 	updated_at: string;
 }
 
-export async function listPluginsWithState(db: D1Database, env: AppEnv): Promise<PluginSummary[]> {
+export async function listPluginsWithState(
+	db: D1Database,
+	env: AppEnv,
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<PluginSummary[]> {
 	const res = await db
-		.prepare("SELECT id, enabled, updated_at FROM installed_plugins LIMIT 20")
+		.prepare(
+			"SELECT id, enabled, updated_at FROM workspace_plugins WHERE workspace_id = ? LIMIT 20",
+		)
+		.bind(workspaceId)
 		.all<InstalledPluginRow>();
 	const byId = new Map(res.results.map((r) => [r.id, r]));
 
@@ -48,6 +55,7 @@ export async function setPluginEnabled(
 	id: PluginId,
 	enabled: boolean,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<PluginSummary | null> {
 	const plugin = PLUGIN_MAP.get(id);
 	if (!plugin) return null;
@@ -55,11 +63,11 @@ export async function setPluginEnabled(
 	const updatedAt = now.toISOString();
 	await db
 		.prepare(
-			`INSERT INTO installed_plugins (id, enabled, config_json, updated_at)
-			 VALUES (?, ?, '{}', ?)
-			 ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at`,
+			`INSERT INTO workspace_plugins (workspace_id, id, enabled, config_json, updated_at)
+			 VALUES (?, ?, ?, '{}', ?)
+			 ON CONFLICT(workspace_id, id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at`,
 		)
-		.bind(id, enabled ? 1 : 0, updatedAt)
+		.bind(workspaceId, id, enabled ? 1 : 0, updatedAt)
 		.run();
 
 	return {
@@ -83,7 +91,8 @@ export async function getEnabledPluginTools(
 	db: D1Database,
 	ctx: PluginContext,
 ): Promise<{ tools: ToolSet; enabledPluginIds: PluginId[]; readyPluginIds: PluginId[] }> {
-	const plugins = await listPluginsWithState(db, ctx.env);
+	const workspaceId = ctx.workspaceId ?? DEFAULT_WORKSPACE_ID;
+	const plugins = await listPluginsWithState(db, ctx.env, workspaceId);
 	const tools: ToolSet = {};
 	const enabledPluginIds: PluginId[] = [];
 	const readyPluginIds: PluginId[] = [];

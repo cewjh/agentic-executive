@@ -39,18 +39,21 @@ describe("session security primitives", () => {
 		expect(getSessionCookieName("not-a-url")).toBe("__Host-ae_ws");
 	});
 
-	it("fails closed in production when SESSION_SECRET is missing or whitespace", () => {
+	it("fails closed unless ENVIRONMENT is local/development/test when SESSION_SECRET is missing or whitespace", () => {
 		expect(resolveSessionSecret({ ENVIRONMENT: "production" })).toBeNull();
 		expect(resolveSessionSecret({ ENVIRONMENT: "production", SESSION_SECRET: "   " })).toBeNull();
+		expect(resolveSessionSecret({ ENVIRONMENT: "staging" })).toBeNull();
+		expect(resolveSessionSecret({ ENVIRONMENT: undefined })).toBeNull();
 		expect(
 			resolveSessionSecret({ ENVIRONMENT: "production", SESSION_SECRET: " real-secret " }),
 		).toBe("real-secret");
 		expect(resolveSessionSecret({ ENVIRONMENT: "local" })).toBe(
 			"dev-insecure-local-session-secret",
 		);
-		expect(resolveSessionSecret({ ENVIRONMENT: undefined })).toBe(
+		expect(resolveSessionSecret({ ENVIRONMENT: "development" })).toBe(
 			"dev-insecure-local-session-secret",
 		);
+		expect(resolveSessionSecret({ ENVIRONMENT: "test" })).toBe("dev-insecure-local-session-secret");
 	});
 
 	it("extracts cf-connecting-ip and ignores spoofable forwarding headers", () => {

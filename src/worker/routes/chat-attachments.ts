@@ -1,8 +1,30 @@
 import { Hono } from "hono";
-import { MAX_KB_RICH_BYTES, MAX_KB_TEXT_PDF_BYTES } from "../../shared/constants";
+import { MAX_KB_RICH_BYTES } from "../../shared/constants";
 import type { ChatAttachmentRef } from "../../shared/types";
+import { isSafeSegment } from "../security/guards";
+import { checkRateLimit, jsonRateLimitResponse } from "../security/rate-limit";
+import { getClientIp, parseAgentRoomName } from "../security/session";
+import type { WorkerAppEnv } from "./session";
 
-export const chatAttachmentsRoutes = new Hono<{ Bindings: Env }>();
+export const chatAttachmentsRoutes = new Hono<WorkerAppEnv>();
+
+function resolveThreadId(rawSessionId: string, verifiedWorkspaceId: string): string | null {
+	const trimmed = rawSessionId.trim();
+	if (!trimmed) {
+		return null;
+	}
+	if (trimmed.includes("--")) {
+		const parsed = parseAgentRoomName(trimmed);
+		if (!parsed || parsed.workspaceId !== verifiedWorkspaceId) {
+			return null;
+		}
+		return parsed.threadId;
+	}
+	if (!isSafeSegment(trimmed) || trimmed === "default-thread") {
+		return null;
+	}
+	return trimmed;
+}
 
 const EXT_TO_CANONICAL_MIME: Record<string, string> = {
 	".png": "image/png",
@@ -41,9 +63,6 @@ const ALLOWED_CLIENT_MIMES_BY_EXT: Record<string, ReadonlySet<string>> = {
 	]),
 };
 
-const TEXT_OR_PDF_EXTENSIONS = new Set([".pdf", ".txt", ".md"]);
-const SAFE_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,64}$/;
-
 function getExt(filename: string): string {
 	const clean = filename.trim().toLocaleLowerCase("en-US");
 	const dot = clean.lastIndexOf(".");
@@ -73,22 +92,28 @@ function validateAttachment(
 	if (sizeBytes <= 0) {
 		return { error: "ATTACHMENT_EMPTY" };
 	}
-	const maxBytes = TEXT_OR_PDF_EXTENSIONS.has(ext) ? MAX_KB_TEXT_PDF_BYTES : MAX_KB_RICH_BYTES;
-	if (sizeBytes > maxBytes) {
+	if (sizeBytes > MAX_KB_RICH_BYTES) {
 		return { error: "ATTACHMENT_TOO_LARGE" };
 	}
 	return { canonicalMime };
 }
 
 chatAttachmentsRoutes.post("/", async (c) => {
+	const workspaceId = c.get("workspaceId");
+	const clientIp = c.get("clientIp") ?? getClientIp(c.req.raw);
+	const rl = await checkRateLimit(c.env.RL_CHAT_IP, `ip:${clientIp}`, 60);
+	if (!rl.allowed) {
+		return jsonRateLimitResponse(rl.retryAfterSec ?? 60);
+	}
 	const form = await c.req.formData().catch(() => null);
 	if (!form) {
 		return c.json({ ok: false, error: "invalid_multipart" }, 400);
 	}
 	const sessionIdRaw = form.get("sessionId");
 	const file = form.get("file");
-	const sessionId = typeof sessionIdRaw === "string" ? sessionIdRaw.trim() : "";
-	if (!SAFE_SEGMENT_RE.test(sessionId)) {
+	const threadId =
+		typeof sessionIdRaw === "string" ? resolveThreadId(sessionIdRaw, workspaceId) : null;
+	if (!threadId) {
 		return c.json({ ok: false, error: "invalid_session_id" }, 400);
 	}
 	if (!(file instanceof File)) {
@@ -100,9 +125,17 @@ chatAttachmentsRoutes.post("/", async (c) => {
 		return c.json({ ok: false, error: check.error ?? "ATTACHMENT_UNSUPPORTED_FORMAT" }, 400);
 	}
 
+	const existing = await c.env.KB_BUCKET.list({
+		prefix: `workspaces/${workspaceId}/chat-attachments/`,
+		limit: 15,
+	});
+	if (existing.objects.length >= 15) {
+		return c.json({ ok: false, error: "WORKSPACE_ATTACHMENT_LIMIT_REACHED" }, 409);
+	}
+
 	const safeName = file.name.replace(/[^\p{L}\p{N}._ -]+/gu, "_").trim() || "attachment";
 	const fileId = `att-${crypto.randomUUID().slice(0, 12)}`;
-	const r2Key = `chat-attachments/${sessionId}/${fileId}`;
+	const r2Key = `workspaces/${workspaceId}/chat-attachments/${threadId}/${fileId}`;
 	// Always store the server-derived canonical MIME (never trust attacker-supplied Content-Type)
 	const mimeType = check.canonicalMime;
 
@@ -123,12 +156,13 @@ chatAttachmentsRoutes.post("/", async (c) => {
 });
 
 chatAttachmentsRoutes.get("/:sessionId/:fileId", async (c) => {
-	const sessionId = c.req.param("sessionId");
+	const workspaceId = c.get("workspaceId");
+	const threadId = resolveThreadId(c.req.param("sessionId"), workspaceId);
 	const fileId = c.req.param("fileId");
-	if (!SAFE_SEGMENT_RE.test(sessionId) || !SAFE_SEGMENT_RE.test(fileId)) {
+	if (!threadId || !isSafeSegment(fileId)) {
 		return c.json({ ok: false, error: "invalid_attachment_id" }, 400);
 	}
-	const r2Key = `chat-attachments/${sessionId}/${fileId}`;
+	const r2Key = `workspaces/${workspaceId}/chat-attachments/${threadId}/${fileId}`;
 	const obj = await c.env.KB_BUCKET.get(r2Key);
 	if (!obj) {
 		return c.json({ ok: false, error: "attachment_not_found" }, 404);
@@ -147,12 +181,13 @@ chatAttachmentsRoutes.get("/:sessionId/:fileId", async (c) => {
 });
 
 chatAttachmentsRoutes.delete("/:sessionId/:fileId", async (c) => {
-	const sessionId = c.req.param("sessionId");
+	const workspaceId = c.get("workspaceId");
+	const threadId = resolveThreadId(c.req.param("sessionId"), workspaceId);
 	const fileId = c.req.param("fileId");
-	if (!SAFE_SEGMENT_RE.test(sessionId) || !SAFE_SEGMENT_RE.test(fileId)) {
+	if (!threadId || !isSafeSegment(fileId)) {
 		return c.json({ ok: false, error: "invalid_attachment_id" }, 400);
 	}
-	const r2Key = `chat-attachments/${sessionId}/${fileId}`;
+	const r2Key = `workspaces/${workspaceId}/chat-attachments/${threadId}/${fileId}`;
 	await c.env.KB_BUCKET.delete(r2Key);
 	return c.json({ ok: true, fileId });
 });

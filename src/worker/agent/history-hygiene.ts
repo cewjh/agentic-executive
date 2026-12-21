@@ -78,6 +78,7 @@ export async function hydrateLatestTurnR2Attachments(
 	messages: readonly UIMessage[],
 	bucket: MinimalR2Bucket,
 	sessionId: string,
+	workspaceId?: string,
 ): Promise<UIMessage[]> {
 	let lastUserIdx = -1;
 	for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -90,9 +91,12 @@ export async function hydrateLatestTurnR2Attachments(
 		return [...messages];
 	}
 
-	const allowedPrefix = `chat-attachments/${sessionId}/`;
+	const allowedPrefix = workspaceId
+		? `workspaces/${workspaceId}/chat-attachments/${sessionId}/`
+		: `chat-attachments/${sessionId}/`;
 	const targetMsg = messages[lastUserIdx];
 	if (!targetMsg || !SAFE_SEGMENT_RE.test(sessionId)) return [...messages];
+	if (workspaceId !== undefined && !SAFE_SEGMENT_RE.test(workspaceId)) return [...messages];
 
 	const extraParts: UIMessage["parts"] = [];
 	let binaryBytesUsed = 0;

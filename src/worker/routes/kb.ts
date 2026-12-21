@@ -27,8 +27,10 @@ import {
 	updateMemory,
 	validateUploadFile,
 } from "../kb/service";
+import { checkUploadBurstLimits, jsonRateLimitResponse } from "../security/rate-limit";
+import type { WorkerAppEnv } from "./session";
 
-export const kbRoutes = new Hono<{ Bindings: Env }>();
+export const kbRoutes = new Hono<WorkerAppEnv>();
 
 function readLocaleCookie(cookieHeader: string | undefined): "en" | "tr" {
 	if (!cookieHeader) return "en";
@@ -37,10 +39,17 @@ function readLocaleCookie(cookieHeader: string | undefined): "en" | "tr" {
 }
 
 function handleKbError(
-	c: { json: (body: unknown, status?: 400 | 404 | 409 | 500) => Response },
+	c: {
+		json: (body: unknown, status?: 400 | 404 | 409 | 429 | 500 | 503) => Response;
+		header: (name: string, value: string) => void;
+	},
 	err: unknown,
 ): Response {
 	if (err instanceof KbServiceError) {
+		if (err.status === 429) {
+			c.header("Retry-After", "60");
+			return c.json({ ok: false, error: err.code, retryAfterSec: 60 }, 429);
+		}
 		return c.json({ ok: false, error: err.code }, err.status);
 	}
 	return c.json({ ok: false, error: "internal_error" }, 500);
@@ -64,14 +73,25 @@ kbRoutes.get("/documents", async (c) => {
 	if (statusParsed && !statusParsed.success) {
 		return c.json({ ok: false, error: "invalid_status_filter" }, 400);
 	}
-	const documents = await listDocuments(c.env.DB, {
-		status: statusParsed?.success ? statusParsed.data : undefined,
-		q,
-	});
+	const documents = await listDocuments(
+		c.env.DB,
+		{
+			status: statusParsed?.success ? statusParsed.data : undefined,
+			q,
+		},
+		c.get("workspaceId"),
+	);
 	return c.json({ documents });
 });
 
 kbRoutes.post("/documents", async (c) => {
+	const workspaceId = c.get("workspaceId");
+	const clientIp = c.get("clientIp");
+	const rl = await checkUploadBurstLimits(c.env, workspaceId, clientIp);
+	if (!rl.allowed) {
+		return jsonRateLimitResponse(rl.retryAfterSec ?? 60);
+	}
+
 	const form = await c.req.formData().catch(() => null);
 	if (!form) {
 		return c.json({ ok: false, error: "invalid_multipart" }, 400);
@@ -93,6 +113,7 @@ kbRoutes.post("/documents", async (c) => {
 			title: typeof titleRaw === "string" ? titleRaw : undefined,
 			docFamilyId: typeof docFamilyRaw === "string" ? docFamilyRaw : undefined,
 			locale,
+			workspaceId,
 		});
 		return c.json(result, result.duplicate ? 200 : 201);
 	} catch (err) {
@@ -101,7 +122,7 @@ kbRoutes.post("/documents", async (c) => {
 });
 
 kbRoutes.get("/documents/:id", async (c) => {
-	const found = await getDocumentWithChunks(c.env.DB, c.req.param("id"));
+	const found = await getDocumentWithChunks(c.env.DB, c.req.param("id"), c.get("workspaceId"));
 	if (!found) {
 		return c.json({ ok: false, error: "kb_document_not_found" }, 404);
 	}
@@ -109,7 +130,11 @@ kbRoutes.get("/documents/:id", async (c) => {
 });
 
 kbRoutes.get("/documents/:id/file", async (c) => {
-	const found = await getDocumentFile({ db: c.env.DB, bucket: c.env.KB_BUCKET }, c.req.param("id"));
+	const found = await getDocumentFile(
+		{ db: c.env.DB, bucket: c.env.KB_BUCKET },
+		c.req.param("id"),
+		c.get("workspaceId"),
+	);
 	if (!found) {
 		return c.json({ ok: false, error: "kb_document_not_found" }, 404);
 	}
@@ -126,7 +151,12 @@ kbRoutes.get("/documents/:id/file", async (c) => {
 
 kbRoutes.delete("/documents/:id", async (c) => {
 	try {
-		const result = await deleteDocument(createKbServiceDeps(c.env), c.req.param("id"));
+		const result = await deleteDocument(
+			createKbServiceDeps(c.env),
+			c.req.param("id"),
+			new Date(),
+			c.get("workspaceId"),
+		);
 		return c.json(result);
 	} catch (err) {
 		return handleKbError(c, err);
@@ -137,6 +167,16 @@ kbRoutes.delete("/documents/:id", async (c) => {
 
 kbRoutes.get("/ingest/:workflowId/events", async (c) => {
 	const workflowId = c.req.param("workflowId");
+	const workspaceId = c.get("workspaceId");
+	const owned = await c.env.DB.prepare(
+		"SELECT id FROM kb_documents WHERE workflow_id = ? AND workspace_id = ?",
+	)
+		.bind(workflowId, workspaceId)
+		.first<{ id: string }>();
+	if (!owned) {
+		return c.json({ ok: false, error: "kb_document_not_found" }, 404);
+	}
+
 	const lastEventIdRaw = c.req.header("last-event-id");
 	const cursor = lastEventIdRaw && /^\d+$/.test(lastEventIdRaw) ? Number(lastEventIdRaw) : 0;
 
@@ -232,11 +272,15 @@ kbRoutes.get("/memories", async (c) => {
 		return c.json({ ok: false, error: "invalid_kind_filter" }, 400);
 	}
 
-	const memories = await listMemories(c.env.DB, {
-		status: statusParsed?.success ? statusParsed.data : undefined,
-		kind: kindParsed?.success ? kindParsed.data : undefined,
-		q,
-	});
+	const memories = await listMemories(
+		c.env.DB,
+		{
+			status: statusParsed?.success ? statusParsed.data : undefined,
+			kind: kindParsed?.success ? kindParsed.data : undefined,
+			q,
+		},
+		c.get("workspaceId"),
+	);
 	return c.json({ memories });
 });
 
@@ -247,7 +291,10 @@ kbRoutes.post("/memories", async (c) => {
 		return c.json({ ok: false, error: "invalid_body" }, 400);
 	}
 	try {
-		const result = await saveMemory(createKbServiceDeps(c.env), parsed.data);
+		const result = await saveMemory(createKbServiceDeps(c.env), {
+			...parsed.data,
+			workspaceId: c.get("workspaceId"),
+		});
 		return c.json(result, result.outcome === "NOOP" ? 200 : 201);
 	} catch (err) {
 		return handleKbError(c, err);
@@ -261,7 +308,13 @@ kbRoutes.patch("/memories/:id", async (c) => {
 		return c.json({ ok: false, error: "invalid_body" }, 400);
 	}
 	try {
-		const result = await updateMemory(createKbServiceDeps(c.env), c.req.param("id"), parsed.data);
+		const result = await updateMemory(
+			createKbServiceDeps(c.env),
+			c.req.param("id"),
+			parsed.data,
+			new Date(),
+			c.get("workspaceId"),
+		);
 		return c.json(result);
 	} catch (err) {
 		return handleKbError(c, err);
@@ -279,6 +332,8 @@ kbRoutes.post("/memories/:id/resolve-conflict", async (c) => {
 			createKbServiceDeps(c.env),
 			c.req.param("id"),
 			parsed.data.resolution,
+			new Date(),
+			c.get("workspaceId"),
 		);
 		return c.json(result);
 	} catch (err) {
@@ -288,7 +343,12 @@ kbRoutes.post("/memories/:id/resolve-conflict", async (c) => {
 
 kbRoutes.delete("/memories/:id", async (c) => {
 	try {
-		const result = await deleteMemory(createKbServiceDeps(c.env), c.req.param("id"));
+		const result = await deleteMemory(
+			createKbServiceDeps(c.env),
+			c.req.param("id"),
+			new Date(),
+			c.get("workspaceId"),
+		);
 		return c.json(result);
 	} catch (err) {
 		return handleKbError(c, err);
@@ -299,7 +359,12 @@ kbRoutes.delete("/memories/:id", async (c) => {
 
 kbRoutes.post("/undo/:auditId", async (c) => {
 	try {
-		const result = await undoKbAuditAction(createKbServiceDeps(c.env), c.req.param("auditId"));
+		const result = await undoKbAuditAction(
+			createKbServiceDeps(c.env),
+			c.req.param("auditId"),
+			new Date(),
+			c.get("workspaceId"),
+		);
 		return c.json(result);
 	} catch (err) {
 		return handleKbError(c, err);
@@ -320,7 +385,7 @@ kbRoutes.post("/search", async (c) => {
 				docsIndex: c.env.KB_DOCS_INDEX,
 				memoriesIndex: c.env.KB_MEMORIES_INDEX,
 			},
-			parsed.data,
+			{ ...parsed.data, workspaceId: c.get("workspaceId") },
 		);
 		return c.json(result);
 	} catch (err) {

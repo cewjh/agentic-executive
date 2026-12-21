@@ -8,7 +8,6 @@ import {
 	UpdateTaskInputSchema,
 	UpdateUserInputSchema,
 } from "../../shared/schemas";
-import { countAllUsers } from "../db/queries";
 import { seedDemoData } from "../db/seed";
 import {
 	createTask,
@@ -24,8 +23,9 @@ import {
 	updateUser,
 	WorkspaceServiceError,
 } from "../workspace/service";
+import type { WorkerAppEnv } from "./session";
 
-export const workspaceRoutes = new Hono<{ Bindings: Env }>();
+export const workspaceRoutes = new Hono<WorkerAppEnv>();
 
 function handleServiceError(
 	c: { json: (body: unknown, status?: 400 | 403 | 404 | 409 | 500) => Response },
@@ -38,7 +38,7 @@ function handleServiceError(
 }
 
 workspaceRoutes.get("/users", async (c) => {
-	const users = await listUsers(c.env.DB);
+	const users = await listUsers(c.env.DB, c.get("workspaceId"));
 	return c.json({ users });
 });
 
@@ -49,7 +49,7 @@ workspaceRoutes.post("/users", async (c) => {
 		return c.json({ ok: false, error: "invalid_body" }, 400);
 	}
 	try {
-		const result = await createUser(c.env.DB, parsed.data);
+		const result = await createUser(c.env.DB, parsed.data, new Date(), c.get("workspaceId"));
 		return c.json(result, 201);
 	} catch (err) {
 		return handleServiceError(c, err);
@@ -63,7 +63,13 @@ workspaceRoutes.patch("/users/:id", async (c) => {
 		return c.json({ ok: false, error: "invalid_body" }, 400);
 	}
 	try {
-		const result = await updateUser(c.env.DB, c.req.param("id"), parsed.data);
+		const result = await updateUser(
+			c.env.DB,
+			c.req.param("id"),
+			parsed.data,
+			new Date(),
+			c.get("workspaceId"),
+		);
 		return c.json(result);
 	} catch (err) {
 		return handleServiceError(c, err);
@@ -72,7 +78,12 @@ workspaceRoutes.patch("/users/:id", async (c) => {
 
 workspaceRoutes.get("/users/:id/delete-preview", async (c) => {
 	try {
-		const preview = await getUserDeletePreview(c.env.DB, c.req.param("id"));
+		const preview = await getUserDeletePreview(
+			c.env.DB,
+			c.req.param("id"),
+			new Date(),
+			c.get("workspaceId"),
+		);
 		return c.json(preview);
 	} catch (err) {
 		return handleServiceError(c, err);
@@ -86,7 +97,13 @@ workspaceRoutes.post("/users/:id/remove", async (c) => {
 		return c.json({ ok: false, error: "invalid_body" }, 400);
 	}
 	try {
-		const result = await removeUser(c.env.DB, c.req.param("id"), parsed.data);
+		const result = await removeUser(
+			c.env.DB,
+			c.req.param("id"),
+			parsed.data,
+			new Date(),
+			c.get("workspaceId"),
+		);
 		return c.json(result);
 	} catch (err) {
 		return handleServiceError(c, err);
@@ -109,13 +126,18 @@ workspaceRoutes.get("/tasks", async (c) => {
 		return c.json({ ok: false, error: "invalid_priority_filter" }, 400);
 	}
 
-	const tasks = await listTasks(c.env.DB, {
-		status: statusParsed?.success ? statusParsed.data : undefined,
-		priority: priorityParsed?.success ? priorityParsed.data : undefined,
-		assigneeId,
-		overdueOnly,
-		q,
-	});
+	const tasks = await listTasks(
+		c.env.DB,
+		{
+			status: statusParsed?.success ? statusParsed.data : undefined,
+			priority: priorityParsed?.success ? priorityParsed.data : undefined,
+			assigneeId,
+			overdueOnly,
+			q,
+		},
+		new Date(),
+		c.get("workspaceId"),
+	);
 	return c.json({ tasks });
 });
 
@@ -126,7 +148,7 @@ workspaceRoutes.post("/tasks", async (c) => {
 		return c.json({ ok: false, error: "invalid_body" }, 400);
 	}
 	try {
-		const result = await createTask(c.env.DB, parsed.data);
+		const result = await createTask(c.env.DB, parsed.data, new Date(), c.get("workspaceId"));
 		return c.json(result, 201);
 	} catch (err) {
 		return handleServiceError(c, err);
@@ -140,7 +162,13 @@ workspaceRoutes.patch("/tasks/:id", async (c) => {
 		return c.json({ ok: false, error: "invalid_body" }, 400);
 	}
 	try {
-		const result = await updateTask(c.env.DB, c.req.param("id"), parsed.data);
+		const result = await updateTask(
+			c.env.DB,
+			c.req.param("id"),
+			parsed.data,
+			new Date(),
+			c.get("workspaceId"),
+		);
 		return c.json(result);
 	} catch (err) {
 		return handleServiceError(c, err);
@@ -149,7 +177,12 @@ workspaceRoutes.patch("/tasks/:id", async (c) => {
 
 workspaceRoutes.delete("/tasks/:id", async (c) => {
 	try {
-		const result = await softDeleteTask(c.env.DB, c.req.param("id"));
+		const result = await softDeleteTask(
+			c.env.DB,
+			c.req.param("id"),
+			new Date(),
+			c.get("workspaceId"),
+		);
 		return c.json(result);
 	} catch (err) {
 		return handleServiceError(c, err);
@@ -157,13 +190,18 @@ workspaceRoutes.delete("/tasks/:id", async (c) => {
 });
 
 workspaceRoutes.get("/workload", async (c) => {
-	const workload = await getWorkspaceWorkload(c.env.DB);
+	const workload = await getWorkspaceWorkload(c.env.DB, new Date(), c.get("workspaceId"));
 	return c.json(workload);
 });
 
 workspaceRoutes.post("/undo/:auditId", async (c) => {
 	try {
-		const result = await undoAuditAction(c.env.DB, c.req.param("auditId"));
+		const result = await undoAuditAction(
+			c.env.DB,
+			c.req.param("auditId"),
+			new Date(),
+			c.get("workspaceId"),
+		);
 		return c.json(result);
 	} catch (err) {
 		return handleServiceError(c, err);
@@ -171,11 +209,9 @@ workspaceRoutes.post("/undo/:auditId", async (c) => {
 });
 
 workspaceRoutes.post("/seed", async (c) => {
-	const isProd = c.env.ENVIRONMENT === "production";
-	const existingCount = await countAllUsers(c.env.DB);
-	if (isProd && existingCount > 0) {
-		return c.json({ ok: false, error: "seed_forbidden_in_nonempty_prod" }, 403);
+	if (c.env.ENVIRONMENT === "production") {
+		return c.json({ ok: false, error: "seed_forbidden_in_prod" }, 403);
 	}
-	await seedDemoData(c.env.DB);
+	await seedDemoData(c.env.DB, c.get("workspaceId"));
 	return c.json({ ok: true });
 });

@@ -280,7 +280,12 @@ export interface SessionInfo {
 }
 
 export interface ChatLimitNotice {
-	code: "RATE_LIMITED" | "DAILY_CHAT_QUOTA_EXCEEDED" | "DEMO_CAPACITY_REACHED" | "MESSAGE_TOO_LONG";
+	code:
+		| "RATE_LIMITED"
+		| "DAILY_CHAT_QUOTA_EXCEEDED"
+		| "DEMO_CAPACITY_REACHED"
+		| "MESSAGE_TOO_LONG"
+		| "TOO_MANY_ATTACHMENTS";
 	retryAfterSec?: number;
 	resetAt?: string;
 	used?: number;

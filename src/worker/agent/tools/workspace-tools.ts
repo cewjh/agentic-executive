@@ -1,6 +1,6 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
-import type { Locale } from "../../../shared/constants";
+import { DEFAULT_WORKSPACE_ID, type Locale } from "../../../shared/constants";
 import { TaskPrioritySchema, TaskStatusSchema } from "../../../shared/schemas";
 import type { ReplyLanguageMode } from "../../../shared/types";
 import { computeTaskSummary } from "../../../shared/workload";
@@ -34,6 +34,7 @@ export function createWorkspaceTools(
 	db: D1Database,
 	locale: Locale = "en",
 	replyLanguageMode: ReplyLanguageMode = "auto",
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): ToolSet {
 	const anchor = () => buildPostRagLanguageAnchor(locale, replyLanguageMode);
 	const enqueueWrite = createSerialQueue();
@@ -49,7 +50,10 @@ export function createWorkspaceTools(
 				overdueOnly: z.boolean().optional(),
 			}),
 			execute: async (input) => {
-				const [tasks, users] = await Promise.all([listTasks(db, input), listUsers(db)]);
+				const [tasks, users] = await Promise.all([
+					listTasks(db, input, new Date(), workspaceId),
+					listUsers(db, workspaceId),
+				]);
 				const summary = computeTaskSummary(tasks);
 				return { tasks: tasks.slice(0, 25), users, summary, languageAnchor: anchor() };
 			},
@@ -62,7 +66,7 @@ export function createWorkspaceTools(
 				userId: z.string().optional(),
 			}),
 			execute: async ({ userId }) => {
-				const data = await getWorkspaceWorkload(db);
+				const data = await getWorkspaceWorkload(db, new Date(), workspaceId);
 				if (userId) {
 					return {
 						members: data.members.filter((m) => m.userId === userId),
@@ -95,21 +99,26 @@ export function createWorkspaceTools(
 				enqueueWrite(async () => {
 					if (input.taskId) {
 						const { taskId, ...patch } = input;
-						const res = await updateTask(db, taskId, patch);
+						const res = await updateTask(db, taskId, patch, new Date(), workspaceId);
 						return { ...res, operation: "updated", undoScope: "workspace" as const };
 					}
 					if (!input.title) {
 						throw new Error("title is required when creating a task");
 					}
-					const res = await createTask(db, {
-						title: input.title,
-						description: input.description ?? "",
-						status: input.status ?? "todo",
-						priority: input.priority ?? "p2",
-						assigneeId: input.assigneeId ?? null,
-						estimatedHours: input.estimatedHours ?? 4,
-						dueDate: input.dueDate ?? null,
-					});
+					const res = await createTask(
+						db,
+						{
+							title: input.title,
+							description: input.description ?? "",
+							status: input.status ?? "todo",
+							priority: input.priority ?? "p2",
+							assigneeId: input.assigneeId ?? null,
+							estimatedHours: input.estimatedHours ?? 4,
+							dueDate: input.dueDate ?? null,
+						},
+						new Date(),
+						workspaceId,
+					);
 					return { ...res, operation: "created", undoScope: "workspace" as const };
 				}),
 		}),
@@ -134,32 +143,49 @@ export function createWorkspaceTools(
 						if (!input.name || !input.email || !input.role || !input.department) {
 							throw new Error("name, email, role, and department are required to create a member");
 						}
-						const res = await createUser(db, {
-							name: input.name,
-							email: input.email,
-							role: input.role,
-							department: input.department,
-							weeklyCapacityHours: input.weeklyCapacityHours ?? 40,
-						});
+						const res = await createUser(
+							db,
+							{
+								name: input.name,
+								email: input.email,
+								role: input.role,
+								department: input.department,
+								weeklyCapacityHours: input.weeklyCapacityHours ?? 40,
+							},
+							new Date(),
+							workspaceId,
+						);
 						return { ...res, action: "create", undoScope: "workspace" as const };
 					}
 					if (!input.userId) {
 						throw new Error("userId is required for update or remove");
 					}
 					if (input.action === "update") {
-						const res = await updateUser(db, input.userId, {
-							name: input.name,
-							email: input.email,
-							role: input.role,
-							department: input.department,
-							weeklyCapacityHours: input.weeklyCapacityHours,
-						});
+						const res = await updateUser(
+							db,
+							input.userId,
+							{
+								name: input.name,
+								email: input.email,
+								role: input.role,
+								department: input.department,
+								weeklyCapacityHours: input.weeklyCapacityHours,
+							},
+							new Date(),
+							workspaceId,
+						);
 						return { ...res, action: "update", undoScope: "workspace" as const };
 					}
-					const res = await removeUser(db, input.userId, {
-						mode: input.mode ?? "archive_only",
-						reassignToUserId: input.reassignToUserId,
-					});
+					const res = await removeUser(
+						db,
+						input.userId,
+						{
+							mode: input.mode ?? "archive_only",
+							reassignToUserId: input.reassignToUserId,
+						},
+						new Date(),
+						workspaceId,
+					);
 					return { ...res, action: "remove", undoScope: "workspace" as const };
 				}),
 		}),
@@ -176,7 +202,13 @@ export function createWorkspaceTools(
 					const moved = [];
 					const auditIds: string[] = [];
 					for (const taskId of taskIds) {
-						const res = await updateTask(db, taskId, { assigneeId: toAssigneeId });
+						const res = await updateTask(
+							db,
+							taskId,
+							{ assigneeId: toAssigneeId },
+							new Date(),
+							workspaceId,
+						);
 						moved.push(res.task);
 						auditIds.push(res.auditId);
 					}
@@ -219,7 +251,7 @@ export function createWorkspaceTools(
 					const updated = [];
 					const auditIds: string[] = [];
 					for (const taskId of taskIds) {
-						const res = await updateTask(db, taskId, patch);
+						const res = await updateTask(db, taskId, patch, new Date(), workspaceId);
 						updated.push(res.task);
 						auditIds.push(res.auditId);
 					}
@@ -268,7 +300,7 @@ export function createWorkspaceTools(
 						estimatedHours: item.estimatedHours ?? 4,
 						dueDate: item.dueDate ?? null,
 					}));
-					const res = await createTasksBulk(db, normalized);
+					const res = await createTasksBulk(db, normalized, new Date(), workspaceId);
 					return {
 						...res,
 						undoScope: "workspace" as const,
@@ -284,7 +316,7 @@ export function createWorkspaceTools(
 				userId: z.string().min(1),
 			}),
 			execute: async ({ userId }) => {
-				return getUserDeletePreview(db, userId);
+				return getUserDeletePreview(db, userId, new Date(), workspaceId);
 			},
 		}),
 	};

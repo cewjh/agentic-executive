@@ -3,6 +3,8 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
 import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
 import migration0003Sql from "../../migrations/0003_task_key_counter.sql?raw";
+import migration0004Sql from "../../migrations/0004_workspace_isolation.sql?raw";
+import { DEFAULT_WORKSPACE_ID } from "../../src/shared/constants";
 import { computeMemberWorkload, getTodayUtcISO } from "../../src/shared/workload";
 import { seedDemoData } from "../../src/worker/db/seed";
 
@@ -25,20 +27,26 @@ describe("Worker health endpoint & D1 schema/seed", () => {
 		await execStatements(env.DB, schemaSql);
 		await execStatements(env.DB, migration0002Sql);
 		await execStatements(env.DB, migration0003Sql);
+		await execStatements(env.DB, migration0004Sql);
 	});
 
 	beforeEach(async () => {
 		await env.DB.batch([
 			env.DB.prepare("DELETE FROM audit_actions"),
+			env.DB.prepare("DELETE FROM kb_memories_fts_v2"),
 			env.DB.prepare("DELETE FROM kb_memories_fts"),
 			env.DB.prepare("DELETE FROM kb_memories"),
+			env.DB.prepare("DELETE FROM kb_document_chunks_fts_v2"),
 			env.DB.prepare("DELETE FROM kb_document_chunks_fts"),
 			env.DB.prepare("DELETE FROM kb_document_chunks"),
 			env.DB.prepare("DELETE FROM kb_documents"),
 			env.DB.prepare("DELETE FROM tasks"),
 			env.DB.prepare("DELETE FROM users"),
+			env.DB.prepare("DELETE FROM workspace_plugins"),
 			env.DB.prepare("DELETE FROM installed_plugins"),
+			env.DB.prepare("DELETE FROM workspace_usage"),
 			env.DB.prepare("DELETE FROM counters"),
+			env.DB.prepare("DELETE FROM workspaces"),
 		]);
 	});
 
@@ -55,35 +63,42 @@ describe("Worker health endpoint & D1 schema/seed", () => {
 		const fixedNow = new Date("2026-12-19T12:00:00Z");
 		const todayISO = getTodayUtcISO(fixedNow);
 
-		await seedDemoData(env.DB, fixedNow);
-		await seedDemoData(env.DB, fixedNow);
+		await seedDemoData(env.DB, DEFAULT_WORKSPACE_ID, fixedNow);
+		await seedDemoData(env.DB, DEFAULT_WORKSPACE_ID, fixedNow);
 
 		const users = await env.DB.prepare(
-			"SELECT id, weekly_capacity_hours AS weeklyCapacityHours FROM users WHERE status = 'active'",
-		).all<{ id: string; weeklyCapacityHours: number }>();
+			"SELECT id, weekly_capacity_hours AS weeklyCapacityHours FROM users WHERE workspace_id = ? AND status = 'active'",
+		)
+			.bind(DEFAULT_WORKSPACE_ID)
+			.all<{ id: string; weeklyCapacityHours: number }>();
 		expect(users.results).toHaveLength(4);
 
 		const plugins = await env.DB.prepare(
-			"SELECT COUNT(*) AS count FROM installed_plugins WHERE enabled = 1",
-		).first<{ count: number }>();
+			"SELECT COUNT(*) AS count FROM workspace_plugins WHERE workspace_id = ? AND enabled = 1",
+		)
+			.bind(DEFAULT_WORKSPACE_ID)
+			.first<{ count: number }>();
 		expect(plugins?.count).toBe(3);
 
 		const tasks = await env.DB.prepare(
 			`SELECT assignee_id AS assigneeId, status, priority,
 			        estimated_hours AS estimatedHours, due_date AS dueDate, record_state AS recordState
-			 FROM tasks WHERE record_state = 'active'`,
-		).all<{
-			assigneeId: string | null;
-			status: "backlog" | "todo" | "in_progress" | "in_review" | "done" | "cancelled";
-			priority: "p0" | "p1" | "p2" | "p3";
-			estimatedHours: number;
-			dueDate: string | null;
-			recordState: "active" | "deleted";
-		}>();
+			 FROM tasks WHERE workspace_id = ? AND record_state = 'active'`,
+		)
+			.bind(DEFAULT_WORKSPACE_ID)
+			.all<{
+				assigneeId: string | null;
+				status: "backlog" | "todo" | "in_progress" | "in_review" | "done" | "cancelled";
+				priority: "p0" | "p1" | "p2" | "p3";
+				estimatedHours: number;
+				dueDate: string | null;
+				recordState: "active" | "deleted";
+			}>();
 
-		const deniz = users.results.find((u) => u.id === "u-deniz");
+		const denizId = `${DEFAULT_WORKSPACE_ID}-u-deniz`;
+		const deniz = users.results.find((u) => u.id === denizId);
 		if (!deniz) {
-			throw new Error("Expected seeded user u-deniz");
+			throw new Error(`Expected seeded user ${denizId}`);
 		}
 		const wl = computeMemberWorkload(deniz, tasks.results, todayISO);
 		expect(wl.workloadPct).toBe(115);

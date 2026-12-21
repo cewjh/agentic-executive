@@ -1,10 +1,11 @@
 import { streamText } from "ai";
 import { z } from "zod";
+import { DEFAULT_WORKSPACE_ID } from "../../shared/constants";
 import type { KbMemoryKind } from "../../shared/types";
 import type { AppEnv } from "../env";
 import { createRoutedChatModel, type PrivacyMode } from "../llm/router";
 import { type EmbeddingRunner, embedMemoryText } from "./embeddings";
-import { buildFts5MatchQuery, type VectorQueryRunner } from "./retrieval";
+import { buildFts5MatchQuery, sanitizeFtsWorkspaceId, type VectorQueryRunner } from "./retrieval";
 
 export type ConflictOutcome = "NOOP" | "ADD" | "SUPERSEDE" | "CONFLICT";
 
@@ -147,15 +148,19 @@ const MEMORY_SIMILARITY_THRESHOLD = 0.6;
  */
 export async function detectMemoryConflict(
 	deps: ConflictPipelineDeps,
-	input: { content: string; kind: KbMemoryKind; excludeId?: string },
+	input: { content: string; kind: KbMemoryKind; workspaceId?: string; excludeId?: string },
 ): Promise<ConflictPipelineResult> {
+	const workspaceId = input.workspaceId ?? DEFAULT_WORKSPACE_ID;
+	const safeWsId = sanitizeFtsWorkspaceId(workspaceId);
 	const normalized = normalizeMemoryContent(input.content);
 	const contentHash = await sha256Hex(normalized);
 
-	// Step 1: exact normalized SHA-256 hash check
+	// Step 1: exact normalized SHA-256 hash check scoped by workspace
 	const exact = await deps.db
-		.prepare("SELECT id FROM kb_memories WHERE content_hash = ? AND status = 'active' LIMIT 1")
-		.bind(contentHash)
+		.prepare(
+			"SELECT id FROM kb_memories WHERE workspace_id = ? AND content_hash = ? AND status = 'active' LIMIT 1",
+		)
+		.bind(workspaceId, contentHash)
 		.first<{ id: string }>();
 	if (exact && exact.id !== input.excludeId) {
 		return {
@@ -169,18 +174,23 @@ export async function detectMemoryConflict(
 		};
 	}
 
-	// Step 2: parallel cosine >= 0.60 + FTS5 top-5
+	// Step 2: parallel cosine >= 0.60 + FTS5 v2 top-5 scoped by workspace
 	const embedding = await embedMemoryText(deps.ai, input.content);
 	const ftsQuery = buildFts5MatchQuery(input.content);
+	const scopedFtsQuery =
+		ftsQuery && safeWsId ? `workspace_id:"${safeWsId}" AND (${ftsQuery})` : null;
 
 	const [vecRes, ftsRes] = await Promise.all([
-		deps.memoriesIndex.query(embedding, { topK: 10 }),
-		ftsQuery
+		deps.memoriesIndex.query(embedding, {
+			topK: 10,
+			filter: { workspace_id: workspaceId },
+		}),
+		scopedFtsQuery
 			? deps.db
 					.prepare(
-						"SELECT memory_id FROM kb_memories_fts WHERE kb_memories_fts MATCH ? ORDER BY bm25(kb_memories_fts) LIMIT 5",
+						"SELECT memory_id FROM kb_memories_fts_v2 WHERE kb_memories_fts_v2 MATCH ? ORDER BY bm25(kb_memories_fts_v2) LIMIT 5",
 					)
-					.bind(ftsQuery)
+					.bind(scopedFtsQuery)
 					.all<{ memory_id: string }>()
 			: Promise.resolve({ results: [] as Array<{ memory_id: string }> }),
 	]);
@@ -214,9 +224,9 @@ export async function detectMemoryConflict(
 	const placeholders = candidateIds.map(() => "?").join(", ");
 	const activeRows = await deps.db
 		.prepare(
-			`SELECT id, kind, content, source FROM kb_memories WHERE id IN (${placeholders}) AND status = 'active'`,
+			`SELECT id, kind, content, source FROM kb_memories WHERE id IN (${placeholders}) AND workspace_id = ? AND status = 'active'`,
 		)
-		.bind(...candidateIds)
+		.bind(...candidateIds, workspaceId)
 		.all<{ id: string; kind: KbMemoryKind; content: string; source: string }>();
 
 	const candidates: MemoryCandidate[] = activeRows.results

@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE_ID } from "../../shared/constants";
 import { createKbTools } from "../../worker/agent/tools/kb-tools";
 import type { ExecutivePlugin } from "../contract";
 
@@ -15,5 +16,11 @@ export const knowledgeHubPlugin: ExecutivePlugin = {
 		{ name: "kb_delete_item", riskTier: 3 },
 	],
 	createTools: (ctx) =>
-		createKbTools(ctx.env, ctx.locale, ctx.replyLanguageMode ?? "auto", ctx.sessionId),
+		createKbTools(
+			ctx.env,
+			ctx.locale,
+			ctx.replyLanguageMode ?? "auto",
+			ctx.sessionId,
+			ctx.workspaceId ?? DEFAULT_WORKSPACE_ID,
+		),
 };

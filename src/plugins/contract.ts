@@ -13,6 +13,7 @@ export type { PluginAvailability, PluginCategory, PluginId, PluginToolScope };
 export interface PluginContext {
 	env: AppEnv;
 	locale: Locale;
+	workspaceId?: string;
 	replyLanguageMode?: ReplyLanguageMode;
 	sessionId?: string;
 }

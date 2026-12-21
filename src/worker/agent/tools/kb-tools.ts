@@ -1,6 +1,6 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
-import type { Locale } from "../../../shared/constants";
+import { DEFAULT_WORKSPACE_ID, type Locale } from "../../../shared/constants";
 import { KbMemoryKindSchema } from "../../../shared/schemas";
 import type { ReplyLanguageMode } from "../../../shared/types";
 import type { AppEnv } from "../../env";
@@ -12,15 +12,17 @@ import {
 	deleteMemory,
 	saveMemory,
 } from "../../kb/service";
+import { isSafeSegment } from "../../security/guards";
+import { checkUploadBurstLimits } from "../../security/rate-limit";
 import { buildPostRagLanguageAnchor } from "../prompts";
-
-const SAFE_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export function createKbTools(
 	env: AppEnv,
 	locale: Locale,
 	replyLanguageMode: ReplyLanguageMode = "auto",
 	sessionId?: string,
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+	clientIp?: string,
 ): ToolSet {
 	const deps = createKbServiceDeps(env);
 
@@ -59,7 +61,7 @@ export function createKbTools(
 						docsIndex: env.KB_DOCS_INDEX,
 						memoriesIndex: env.KB_MEMORIES_INDEX,
 					},
-					{ query, topKDocs, topKMemories },
+					{ query, workspaceId, topKDocs, topKMemories },
 				);
 				return {
 					...result,
@@ -77,7 +79,7 @@ export function createKbTools(
 				source: z.string().min(1).max(120).default("chat"),
 			}),
 			execute: async (input) => {
-				const res = await saveMemory(deps, input);
+				const res = await saveMemory(deps, { ...input, workspaceId });
 				return { ...res, undoScope: "kb" as const };
 			},
 		}),
@@ -91,10 +93,10 @@ export function createKbTools(
 			}),
 			execute: async ({ itemType, id }) => {
 				if (itemType === "document") {
-					const res = await deleteDocument(deps, id);
+					const res = await deleteDocument(deps, id, new Date(), workspaceId);
 					return { deleted: true, itemType, id, ...res, undoScope: "kb" as const };
 				}
-				const res = await deleteMemory(deps, id);
+				const res = await deleteMemory(deps, id, new Date(), workspaceId);
 				return { deleted: true, itemType, id, ...res, undoScope: "kb" as const };
 			},
 		}),
@@ -109,16 +111,20 @@ export function createKbTools(
 				title: z.string().min(1).max(200).optional(),
 			}),
 			execute: async ({ r2Key, filename, mimeType, title }) => {
-				if (!sessionId || !SAFE_SEGMENT_RE.test(sessionId)) {
+				if (!sessionId || !isSafeSegment(sessionId) || sessionId === "default-thread") {
 					throw new Error("ATTACHMENT_FORBIDDEN");
 				}
-				const expectedPrefix = `chat-attachments/${sessionId}/`;
+				const expectedPrefix = `workspaces/${workspaceId}/chat-attachments/${sessionId}/`;
 				if (!r2Key.startsWith(expectedPrefix)) {
 					throw new Error("ATTACHMENT_FORBIDDEN");
 				}
 				const fileId = r2Key.slice(expectedPrefix.length);
-				if (!SAFE_SEGMENT_RE.test(fileId)) {
+				if (!isSafeSegment(fileId)) {
 					throw new Error("ATTACHMENT_FORBIDDEN");
+				}
+				const rl = await checkUploadBurstLimits(env, workspaceId, clientIp ?? "unknown");
+				if (!rl.allowed) {
+					throw new Error("RATE_LIMITED");
 				}
 				const obj = await env.KB_BUCKET.get(r2Key);
 				if (!obj) {
@@ -133,6 +139,7 @@ export function createKbTools(
 					bytes,
 					title,
 					locale,
+					workspaceId,
 				});
 				return upload;
 			},

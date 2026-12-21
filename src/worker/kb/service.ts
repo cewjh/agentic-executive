@@ -1,6 +1,11 @@
 import {
+	DEFAULT_WORKSPACE_ID,
+	GLOBAL_MAX_ACTIVE_VECTORS,
+	MAX_DAILY_KB_UPLOADS,
 	MAX_KB_RICH_BYTES,
 	MAX_KB_TEXT_PDF_BYTES,
+	MAX_WORKSPACE_KB_DOCS,
+	MAX_WORKSPACE_KB_MEMORIES,
 	SUPPORTED_KB_RICH_EXTENSIONS,
 	SUPPORTED_KB_TEXT_EXTENSIONS,
 	UNSUPPORTED_KB_EXTENSIONS,
@@ -16,6 +21,7 @@ import type {
 	MemorySaveResponse,
 	UndoResponse,
 } from "../../shared/types";
+import { countGlobalActiveVectors, refundKbUpload, reserveKbUpload } from "../db/queries";
 import type { AppEnv } from "../env";
 import {
 	createLlmMemoryReconciler,
@@ -29,7 +35,7 @@ import type { VectorQueryRunner } from "./retrieval";
 
 export class KbServiceError extends Error {
 	constructor(
-		public readonly status: 400 | 404 | 409 | 500,
+		public readonly status: 400 | 404 | 409 | 429 | 500 | 503,
 		public readonly code: string,
 	) {
 		super(code);
@@ -54,6 +60,7 @@ export interface KbServiceDeps {
 			id?: string;
 			params?: {
 				documentId: string;
+				workspaceId: string;
 				r2Key: string;
 				filename: string;
 				mimeType: string;
@@ -234,16 +241,17 @@ async function sha256BytesHex(bytes: ArrayBuffer): Promise<string> {
 export async function listDocuments(
 	db: D1Database,
 	filters: { status?: KbDocumentStatus; q?: string } = {},
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<KbDocument[]> {
-	const clauses: string[] = [];
-	const params: string[] = [];
+	const clauses: string[] = ["workspace_id = ?"];
+	const params: string[] = [workspaceId];
 	if (filters.status) {
 		clauses.push("status = ?");
 		params.push(filters.status);
 	} else {
 		clauses.push("status != 'deleted'");
 	}
-	const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+	const where = `WHERE ${clauses.join(" AND ")}`;
 	const res = await db
 		.prepare(
 			`SELECT id, doc_family_id, version_ordinal, title, summary, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
@@ -268,22 +276,23 @@ export async function listDocuments(
 export async function getDocumentWithChunks(
 	db: D1Database,
 	documentId: string,
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ document: KbDocument; chunks: KbDocumentChunk[] } | null> {
 	const docRow = await db
 		.prepare(
 			`SELECT id, doc_family_id, version_ordinal, title, summary, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
-			 FROM kb_documents WHERE id = ?`,
+			 FROM kb_documents WHERE id = ? AND workspace_id = ?`,
 		)
-		.bind(documentId)
+		.bind(documentId, workspaceId)
 		.first<KbDocumentRow>();
 	if (!docRow) return null;
 
 	const chunkRes = await db
 		.prepare(
 			`SELECT id, document_id, chunk_index, content, heading, token_estimate, status, created_at
-			 FROM kb_document_chunks WHERE document_id = ? ORDER BY chunk_index ASC LIMIT 500`,
+			 FROM kb_document_chunks WHERE document_id = ? AND workspace_id = ? ORDER BY chunk_index ASC LIMIT 500`,
 		)
-		.bind(documentId)
+		.bind(documentId, workspaceId)
 		.all<KbChunkRow>();
 
 	return {
@@ -295,13 +304,14 @@ export async function getDocumentWithChunks(
 export async function getDocumentFile(
 	deps: Pick<KbServiceDeps, "db" | "bucket">,
 	documentId: string,
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ document: KbDocument; object: R2ObjectBody } | null> {
 	const row = await deps.db
 		.prepare(
 			`SELECT id, doc_family_id, version_ordinal, title, summary, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
-			 FROM kb_documents WHERE id = ?`,
+			 FROM kb_documents WHERE id = ? AND workspace_id = ?`,
 		)
-		.bind(documentId)
+		.bind(documentId, workspaceId)
 		.first<KbDocumentRow>();
 	if (!row || row.status === "deleted") return null;
 
@@ -319,9 +329,11 @@ export async function createDocumentUpload(
 		title?: string;
 		docFamilyId?: string;
 		locale: "en" | "tr";
+		workspaceId?: string;
 	},
 	now: Date = new Date(),
 ): Promise<KbUploadResponse> {
+	const workspaceId = input.workspaceId ?? DEFAULT_WORKSPACE_ID;
 	const safeName = input.filename.replace(/[^\p{L}\p{N}._ -]+/gu, "_").trim() || "document";
 	validateUploadFile(safeName, input.bytes.byteLength);
 
@@ -329,9 +341,9 @@ export async function createDocumentUpload(
 	const dup = await deps.db
 		.prepare(
 			`SELECT id, doc_family_id, version_ordinal, title, summary, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
-			 FROM kb_documents WHERE content_hash = ? AND status IN ('active', 'indexing') LIMIT 1`,
+			 FROM kb_documents WHERE workspace_id = ? AND content_hash = ? AND status IN ('active', 'indexing') LIMIT 1`,
 		)
-		.bind(contentHash)
+		.bind(workspaceId, contentHash)
 		.first<KbDocumentRow>();
 
 	if (dup) {
@@ -343,66 +355,109 @@ export async function createDocumentUpload(
 		};
 	}
 
+	const globalVectors = await countGlobalActiveVectors(deps.db);
+	if (globalVectors >= GLOBAL_MAX_ACTIVE_VECTORS) {
+		throw new KbServiceError(503, "DEMO_CAPACITY_REACHED");
+	}
+
+	const docCountRow = await deps.db
+		.prepare(
+			"SELECT COUNT(*) AS count FROM kb_documents WHERE workspace_id = ? AND status IN ('active', 'indexing')",
+		)
+		.bind(workspaceId)
+		.first<{ count: number }>();
+	if ((docCountRow?.count ?? 0) >= MAX_WORKSPACE_KB_DOCS) {
+		throw new KbServiceError(409, "WORKSPACE_DOC_LIMIT_REACHED");
+	}
+
+	const reservation = await reserveKbUpload(deps.db, workspaceId, MAX_DAILY_KB_UPLOADS, now);
+	if (!reservation.allowed) {
+		throw new KbServiceError(429, "DAILY_UPLOAD_QUOTA_EXCEEDED");
+	}
+
 	const ts = now.toISOString();
 	const documentId = makeId("doc");
 	const docFamilyId = input.docFamilyId?.trim() || documentId;
 	const title = input.title?.trim() || safeName.replace(/\.[^.]+$/, "");
-	const r2Key = `kb/${documentId}/${safeName}`;
+	const r2Key = `workspaces/${workspaceId}/kb-docs/${documentId}/${safeName}`;
 	const workflowId = `kb-ingest-${documentId}`;
-
-	// Determine versionOrdinal only; old active versions stay live until finalize-document succeeds
 	let versionOrdinal = 1;
-	if (input.docFamilyId?.trim()) {
-		const prevDocs = await deps.db
-			.prepare(
-				"SELECT version_ordinal FROM kb_documents WHERE doc_family_id = ? AND status = 'active' LIMIT 20",
-			)
-			.bind(docFamilyId)
-			.all<{ version_ordinal: number }>();
+	let uploadedR2 = false;
+	let insertedDocRow = false;
 
-		if (prevDocs.results.length > 0) {
-			versionOrdinal = Math.max(...prevDocs.results.map((d) => d.version_ordinal)) + 1;
+	try {
+		// Determine versionOrdinal only; old active versions stay live until finalize-document succeeds
+		if (input.docFamilyId?.trim()) {
+			const prevDocs = await deps.db
+				.prepare(
+					"SELECT version_ordinal FROM kb_documents WHERE workspace_id = ? AND doc_family_id = ? AND status = 'active' LIMIT 20",
+				)
+				.bind(workspaceId, docFamilyId)
+				.all<{ version_ordinal: number }>();
+
+			if (prevDocs.results.length > 0) {
+				versionOrdinal = Math.max(...prevDocs.results.map((d) => d.version_ordinal)) + 1;
+			}
 		}
-	}
 
-	// Store raw binary exclusively in R2 (Invariant #4)
-	await deps.bucket.put(r2Key, input.bytes, {
-		httpMetadata: { contentType: input.mimeType || "application/octet-stream" },
-	});
-
-	await deps.db
-		.prepare(
-			`INSERT INTO kb_documents (id, doc_family_id, version_ordinal, title, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'indexing', NULL, ?, ?)`,
-		)
-		.bind(
-			documentId,
-			docFamilyId,
-			versionOrdinal,
-			title,
-			safeName,
-			input.mimeType || "application/octet-stream",
-			input.bytes.byteLength,
-			r2Key,
-			contentHash,
-			workflowId,
-			ts,
-			ts,
-		)
-		.run();
-
-	if (deps.workflow) {
-		await deps.workflow.create({
-			id: workflowId,
-			params: {
-				documentId,
-				r2Key,
-				filename: safeName,
-				mimeType: input.mimeType || "application/octet-stream",
-				title,
-				locale: input.locale,
-			},
+		// Store raw binary exclusively in R2 (Invariant #4)
+		await deps.bucket.put(r2Key, input.bytes, {
+			httpMetadata: { contentType: input.mimeType || "application/octet-stream" },
 		});
+		uploadedR2 = true;
+
+		await deps.db
+			.prepare(
+				`INSERT INTO kb_documents (id, workspace_id, doc_family_id, version_ordinal, title, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'indexing', NULL, ?, ?)`,
+			)
+			.bind(
+				documentId,
+				workspaceId,
+				docFamilyId,
+				versionOrdinal,
+				title,
+				safeName,
+				input.mimeType || "application/octet-stream",
+				input.bytes.byteLength,
+				r2Key,
+				contentHash,
+				workflowId,
+				ts,
+				ts,
+			)
+			.run();
+		insertedDocRow = true;
+
+		if (deps.workflow) {
+			await deps.workflow.create({
+				id: workflowId,
+				params: {
+					documentId,
+					workspaceId,
+					r2Key,
+					filename: safeName,
+					mimeType: input.mimeType || "application/octet-stream",
+					title,
+					locale: input.locale,
+				},
+			});
+		}
+	} catch (err) {
+		if (insertedDocRow) {
+			await deps.db
+				.prepare(
+					"UPDATE kb_documents SET status = 'failed', error_code = 'KB_WORKFLOW_START_FAILED', updated_at = ? WHERE id = ? AND workspace_id = ?",
+				)
+				.bind(new Date().toISOString(), documentId, workspaceId)
+				.run()
+				.catch(() => undefined);
+		}
+		if (uploadedR2) {
+			await deps.bucket.delete(r2Key).catch(() => undefined);
+		}
+		await refundKbUpload(deps.db, workspaceId, now).catch(() => undefined);
+		throw err;
 	}
 
 	const document: KbDocument = {
@@ -431,13 +486,14 @@ export async function deleteDocument(
 	deps: Pick<KbServiceDeps, "db" | "docsIndex">,
 	documentId: string,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ document: KbDocument; auditId: string; deletedChunkCount: number }> {
 	const existing = await deps.db
 		.prepare(
 			`SELECT id, doc_family_id, version_ordinal, title, summary, filename, mime_type, size_bytes, r2_key, content_hash, chunk_count, workflow_id, status, error_code, created_at, updated_at
-			 FROM kb_documents WHERE id = ?`,
+			 FROM kb_documents WHERE id = ? AND workspace_id = ?`,
 		)
-		.bind(documentId)
+		.bind(documentId, workspaceId)
 		.first<KbDocumentRow>();
 
 	if (!existing || existing.status === "deleted") {
@@ -445,8 +501,10 @@ export async function deleteDocument(
 	}
 
 	const chunksRes = await deps.db
-		.prepare("SELECT id FROM kb_document_chunks WHERE document_id = ? LIMIT 1000")
-		.bind(documentId)
+		.prepare(
+			"SELECT id FROM kb_document_chunks WHERE document_id = ? AND workspace_id = ? LIMIT 1000",
+		)
+		.bind(documentId, workspaceId)
 		.all<{ id: string }>();
 	const chunkIds = chunksRes.results.map((r) => r.id);
 
@@ -455,23 +513,32 @@ export async function deleteDocument(
 	const prev = mapDocument(existing);
 	const stmts: D1PreparedStatement[] = [
 		deps.db
-			.prepare("UPDATE kb_documents SET status = 'deleted', updated_at = ? WHERE id = ?")
-			.bind(ts, documentId),
+			.prepare(
+				"UPDATE kb_documents SET status = 'deleted', updated_at = ? WHERE id = ? AND workspace_id = ?",
+			)
+			.bind(ts, documentId, workspaceId),
 		deps.db
-			.prepare("UPDATE kb_document_chunks SET status = 'deleted' WHERE document_id = ?")
-			.bind(documentId),
+			.prepare(
+				"UPDATE kb_document_chunks SET status = 'deleted' WHERE document_id = ? AND workspace_id = ?",
+			)
+			.bind(documentId, workspaceId),
 	];
 	for (const cid of chunkIds) {
-		stmts.push(deps.db.prepare("DELETE FROM kb_document_chunks_fts WHERE chunk_id = ?").bind(cid));
+		stmts.push(
+			deps.db
+				.prepare("DELETE FROM kb_document_chunks_fts_v2 WHERE chunk_id = ? AND workspace_id = ?")
+				.bind(cid, workspaceId),
+		);
 	}
 	stmts.push(
 		deps.db
 			.prepare(
-				`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'kb_document', ?, 'kb_document_delete', ?, ?, NULL, 'kb_doc_deleted_toast', ?, ?)`,
+				`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'kb_document', ?, 'kb_document_delete', ?, ?, NULL, 'kb_doc_deleted_toast', ?, ?)`,
 			)
 			.bind(
 				auditId,
+				workspaceId,
 				documentId,
 				JSON.stringify({ previousStatus: prev.status, title: prev.title }),
 				JSON.stringify({ status: "deleted" }),
@@ -480,7 +547,7 @@ export async function deleteDocument(
 			),
 	);
 
-	// D1 authority tombstone + FTS5 cleanup first, then physical Vectorize delete (Invariant #2)
+	// D1 authority tombstone + FTS5 v2 cleanup first, then physical Vectorize delete (Invariant #2)
 	await deps.db.batch(stmts);
 	await deleteByIdsBatched(deps.docsIndex, chunkIds);
 
@@ -494,9 +561,10 @@ export async function deleteDocument(
 export async function listMemories(
 	db: D1Database,
 	filters: { status?: KbMemoryStatus; kind?: KbMemoryKind; q?: string } = {},
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<KbMemory[]> {
-	const clauses: string[] = [];
-	const params: string[] = [];
+	const clauses: string[] = ["workspace_id = ?"];
+	const params: string[] = [workspaceId];
 	if (filters.status) {
 		clauses.push("status = ?");
 		params.push(filters.status);
@@ -528,13 +596,17 @@ export async function listMemories(
 	return items;
 }
 
-export async function getMemoryById(db: D1Database, id: string): Promise<KbMemory | null> {
+export async function getMemoryById(
+	db: D1Database,
+	id: string,
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<KbMemory | null> {
 	const row = await db
 		.prepare(
 			`SELECT id, kind, content, content_hash, source, supersedes_id, conflict_with_id, status, expires_at, created_at, updated_at, last_used_at
-			 FROM kb_memories WHERE id = ?`,
+			 FROM kb_memories WHERE id = ? AND workspace_id = ?`,
 		)
-		.bind(id)
+		.bind(id, workspaceId)
 		.first<KbMemoryRow>();
 	return row ? mapMemory(row) : null;
 }
@@ -546,9 +618,43 @@ export async function saveMemory(
 		content: string;
 		source: string;
 		expiresAt?: string | null;
+		workspaceId?: string;
 	},
 	now: Date = new Date(),
 ): Promise<MemorySaveResponse> {
+	const workspaceId = input.workspaceId ?? DEFAULT_WORKSPACE_ID;
+
+	// Run the $0 exact-hash NOOP lookup BEFORE capacity caps, embedding, or LLM reconciliation.
+	const normalized = normalizeMemoryContent(input.content);
+	const contentHash = await sha256Hex(normalized);
+	const exactMatch = await deps.db
+		.prepare(
+			"SELECT id FROM kb_memories WHERE workspace_id = ? AND content_hash = ? AND status = 'active' LIMIT 1",
+		)
+		.bind(workspaceId, contentHash)
+		.first<{ id: string }>();
+	if (exactMatch) {
+		const existing = await getMemoryById(deps.db, exactMatch.id, workspaceId);
+		if (existing) {
+			return { outcome: "NOOP", memory: existing };
+		}
+	}
+
+	const globalVectors = await countGlobalActiveVectors(deps.db);
+	if (globalVectors >= GLOBAL_MAX_ACTIVE_VECTORS) {
+		throw new KbServiceError(503, "DEMO_CAPACITY_REACHED");
+	}
+
+	const memCountRow = await deps.db
+		.prepare(
+			"SELECT COUNT(*) AS count FROM kb_memories WHERE workspace_id = ? AND status IN ('active', 'pending_conflict')",
+		)
+		.bind(workspaceId)
+		.first<{ count: number }>();
+	if ((memCountRow?.count ?? 0) >= MAX_WORKSPACE_KB_MEMORIES) {
+		throw new KbServiceError(409, "WORKSPACE_MEMORY_LIMIT_REACHED");
+	}
+
 	const reconciler: MemoryReconciler =
 		deps.reconciler ??
 		(async (_c, _k, candidates) => ({
@@ -564,13 +670,13 @@ export async function saveMemory(
 			memoriesIndex: deps.memoriesIndex,
 			reconciler,
 		},
-		{ content: input.content, kind: input.kind },
+		{ content: input.content, kind: input.kind, workspaceId },
 	);
 
 	const ts = now.toISOString();
 
 	if (pipeline.outcome === "NOOP" && pipeline.existingMemoryId) {
-		const existing = await getMemoryById(deps.db, pipeline.existingMemoryId);
+		const existing = await getMemoryById(deps.db, pipeline.existingMemoryId, workspaceId);
 		if (existing) {
 			return { outcome: "NOOP", memory: existing };
 		}
@@ -595,14 +701,15 @@ export async function saveMemory(
 			lastUsedAt: null,
 		};
 
-		// Pending conflicts are NOT indexed into FTS5 or Vectorize until resolved (Invariant #3)
+		// Pending conflicts are NOT indexed into FTS5 v2 or Vectorize until resolved (Invariant #3)
 		await deps.db
 			.prepare(
-				`INSERT INTO kb_memories (id, kind, content, content_hash, source, supersedes_id, conflict_with_id, status, expires_at, created_at, updated_at, last_used_at)
-				 VALUES (?, ?, ?, ?, ?, NULL, ?, 'pending_conflict', ?, ?, ?, NULL)`,
+				`INSERT INTO kb_memories (id, workspace_id, kind, content, content_hash, source, supersedes_id, conflict_with_id, status, expires_at, created_at, updated_at, last_used_at)
+				 VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 'pending_conflict', ?, ?, ?, NULL)`,
 			)
 			.bind(
 				memory.id,
+				workspaceId,
 				memory.kind,
 				memory.content,
 				memory.contentHash,
@@ -616,7 +723,7 @@ export async function saveMemory(
 
 		const conflictCandidates: KbMemory[] = [];
 		for (const cand of pipeline.candidates.slice(0, 3)) {
-			const row = await getMemoryById(deps.db, cand.id);
+			const row = await getMemoryById(deps.db, cand.id, workspaceId);
 			if (row) conflictCandidates.push(row);
 		}
 		return { outcome: "CONFLICT", memory, conflictCandidates };
@@ -642,11 +749,12 @@ export async function saveMemory(
 	const stmts: D1PreparedStatement[] = [
 		deps.db
 			.prepare(
-				`INSERT INTO kb_memories (id, kind, content, content_hash, source, supersedes_id, conflict_with_id, status, expires_at, created_at, updated_at, last_used_at)
-				 VALUES (?, ?, ?, ?, ?, ?, NULL, 'active', ?, ?, ?, NULL)`,
+				`INSERT INTO kb_memories (id, workspace_id, kind, content, content_hash, source, supersedes_id, conflict_with_id, status, expires_at, created_at, updated_at, last_used_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'active', ?, ?, ?, NULL)`,
 			)
 			.bind(
 				memory.id,
+				workspaceId,
 				memory.kind,
 				memory.content,
 				memory.contentHash,
@@ -657,27 +765,32 @@ export async function saveMemory(
 				ts,
 			),
 		deps.db
-			.prepare("INSERT INTO kb_memories_fts (memory_id, content) VALUES (?, ?)")
-			.bind(memory.id, memory.content),
+			.prepare("INSERT INTO kb_memories_fts_v2 (memory_id, workspace_id, content) VALUES (?, ?, ?)")
+			.bind(memory.id, workspaceId, memory.content),
 	];
 
 	if (supersedesId) {
 		stmts.push(
 			deps.db
-				.prepare("UPDATE kb_memories SET status = 'superseded', updated_at = ? WHERE id = ?")
-				.bind(ts, supersedesId),
-			deps.db.prepare("DELETE FROM kb_memories_fts WHERE memory_id = ?").bind(supersedesId),
+				.prepare(
+					"UPDATE kb_memories SET status = 'superseded', updated_at = ? WHERE id = ? AND workspace_id = ?",
+				)
+				.bind(ts, supersedesId, workspaceId),
+			deps.db
+				.prepare("DELETE FROM kb_memories_fts_v2 WHERE memory_id = ? AND workspace_id = ?")
+				.bind(supersedesId, workspaceId),
 		);
 	}
 
 	stmts.push(
 		deps.db
 			.prepare(
-				`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'kb_memory', ?, 'kb_memory_create', ?, ?, NULL, 'kb_mem_saved_toast', '{}', ?)`,
+				`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'kb_memory', ?, 'kb_memory_create', ?, ?, NULL, 'kb_mem_saved_toast', '{}', ?)`,
 			)
 			.bind(
 				auditId,
+				workspaceId,
 				memory.id,
 				supersedesId ? JSON.stringify({ supersededId: supersedesId }) : null,
 				JSON.stringify(memory),
@@ -691,7 +804,9 @@ export async function saveMemory(
 		await deleteByIdsBatched(deps.memoriesIndex, [supersedesId]);
 	}
 	const embedding = pipeline.embedding ?? (await embedMemoryText(deps.ai, memory.content));
-	await deps.memoriesIndex.upsert([{ id: memory.id, values: embedding }]);
+	await deps.memoriesIndex.upsert([
+		{ id: memory.id, values: embedding, metadata: { workspace_id: workspaceId } },
+	]);
 
 	return { outcome: pipeline.outcome, memory, auditId };
 }
@@ -701,8 +816,9 @@ export async function updateMemory(
 	id: string,
 	input: { kind?: KbMemoryKind; content?: string; expiresAt?: string | null },
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ memory: KbMemory; auditId: string }> {
-	const prev = await getMemoryById(deps.db, id);
+	const prev = await getMemoryById(deps.db, id, workspaceId);
 	if (!prev || prev.status === "deleted") {
 		throw new KbServiceError(404, "kb_memory_not_found");
 	}
@@ -723,34 +839,48 @@ export async function updateMemory(
 	const stmts: D1PreparedStatement[] = [
 		deps.db
 			.prepare(
-				"UPDATE kb_memories SET kind = ?, content = ?, content_hash = ?, expires_at = ?, updated_at = ? WHERE id = ?",
+				"UPDATE kb_memories SET kind = ?, content = ?, content_hash = ?, expires_at = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
 			)
-			.bind(updated.kind, updated.content, updated.contentHash, updated.expiresAt, ts, id),
+			.bind(
+				updated.kind,
+				updated.content,
+				updated.contentHash,
+				updated.expiresAt,
+				ts,
+				id,
+				workspaceId,
+			),
 	];
 
 	if (updated.status === "active") {
 		stmts.push(
-			deps.db.prepare("DELETE FROM kb_memories_fts WHERE memory_id = ?").bind(id),
 			deps.db
-				.prepare("INSERT INTO kb_memories_fts (memory_id, content) VALUES (?, ?)")
-				.bind(id, updated.content),
+				.prepare("DELETE FROM kb_memories_fts_v2 WHERE memory_id = ? AND workspace_id = ?")
+				.bind(id, workspaceId),
+			deps.db
+				.prepare(
+					"INSERT INTO kb_memories_fts_v2 (memory_id, workspace_id, content) VALUES (?, ?, ?)",
+				)
+				.bind(id, workspaceId, updated.content),
 		);
 	}
 
 	stmts.push(
 		deps.db
 			.prepare(
-				`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'kb_memory', ?, 'kb_memory_update', ?, ?, NULL, 'kb_mem_updated_toast', '{}', ?)`,
+				`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'kb_memory', ?, 'kb_memory_update', ?, ?, NULL, 'kb_mem_updated_toast', '{}', ?)`,
 			)
-			.bind(auditId, id, JSON.stringify(prev), JSON.stringify(updated), ts),
+			.bind(auditId, workspaceId, id, JSON.stringify(prev), JSON.stringify(updated), ts),
 	);
 
 	await deps.db.batch(stmts);
 
 	if (updated.status === "active") {
 		const vec = await embedMemoryText(deps.ai, updated.content);
-		await deps.memoriesIndex.upsert([{ id: updated.id, values: vec }]);
+		await deps.memoriesIndex.upsert([
+			{ id: updated.id, values: vec, metadata: { workspace_id: workspaceId } },
+		]);
 	}
 
 	return { memory: updated, auditId };
@@ -761,8 +891,9 @@ export async function resolveMemoryConflict(
 	id: string,
 	resolution: "replace_old" | "keep_both" | "cancel",
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ memory: KbMemory; auditId: string }> {
-	const pending = await getMemoryById(deps.db, id);
+	const pending = await getMemoryById(deps.db, id, workspaceId);
 	if (pending?.status !== "pending_conflict") {
 		throw new KbServiceError(404, "kb_conflict_not_found");
 	}
@@ -771,50 +902,81 @@ export async function resolveMemoryConflict(
 	const auditId = makeId("aud");
 
 	if (resolution === "cancel") {
-		await deps.db.batch([
-			deps.db
-				.prepare("UPDATE kb_memories SET status = 'deleted', updated_at = ? WHERE id = ?")
-				.bind(ts, id),
-			deps.db
-				.prepare(
-					`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-					 VALUES (?, 'kb_memory', ?, 'kb_memory_conflict_cancel', ?, ?, NULL, 'kb_conflict_resolved_toast', '{}', ?)`,
-				)
-				.bind(auditId, id, JSON.stringify(pending), JSON.stringify({ status: "deleted" }), ts),
-		]);
+		const cancelRes = await deps.db
+			.prepare(
+				"UPDATE kb_memories SET status = 'deleted', updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'pending_conflict'",
+			)
+			.bind(ts, id, workspaceId)
+			.run();
+		if (cancelRes.meta.changes === 0) {
+			throw new KbServiceError(409, "kb_conflict_already_resolved");
+		}
+		await deps.db
+			.prepare(
+				`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'kb_memory', ?, 'kb_memory_conflict_cancel', ?, ?, NULL, 'kb_conflict_resolved_toast', '{}', ?)`,
+			)
+			.bind(
+				auditId,
+				workspaceId,
+				id,
+				JSON.stringify(pending),
+				JSON.stringify({ status: "deleted" }),
+				ts,
+			)
+			.run();
 		return { memory: { ...pending, status: "deleted", updatedAt: ts }, auditId };
 	}
 
+	if (resolution === "keep_both") {
+		if ((await countGlobalActiveVectors(deps.db)) >= GLOBAL_MAX_ACTIVE_VECTORS) {
+			throw new KbServiceError(503, "DEMO_CAPACITY_REACHED");
+		}
+	}
+
 	const oldId = pending.conflictWithId;
+	// Atomically claim the pending_conflict row before writing FTS rows, superseding, or touching Vectorize.
+	const claimRes = await deps.db
+		.prepare(
+			"UPDATE kb_memories SET status = 'active', supersedes_id = ?, conflict_with_id = NULL, updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'pending_conflict'",
+		)
+		.bind(resolution === "replace_old" ? oldId : null, ts, id, workspaceId)
+		.run();
+	if (claimRes.meta.changes === 0) {
+		throw new KbServiceError(409, "kb_conflict_already_resolved");
+	}
+
 	const stmts: D1PreparedStatement[] = [
 		deps.db
-			.prepare(
-				"UPDATE kb_memories SET status = 'active', supersedes_id = ?, conflict_with_id = NULL, updated_at = ? WHERE id = ? AND status = 'pending_conflict'",
-			)
-			.bind(resolution === "replace_old" ? oldId : null, ts, id),
-		deps.db.prepare("DELETE FROM kb_memories_fts WHERE memory_id = ?").bind(id),
+			.prepare("DELETE FROM kb_memories_fts_v2 WHERE memory_id = ? AND workspace_id = ?")
+			.bind(id, workspaceId),
 		deps.db
-			.prepare("INSERT INTO kb_memories_fts (memory_id, content) VALUES (?, ?)")
-			.bind(id, pending.content),
+			.prepare("INSERT INTO kb_memories_fts_v2 (memory_id, workspace_id, content) VALUES (?, ?, ?)")
+			.bind(id, workspaceId, pending.content),
 	];
 
 	if (resolution === "replace_old" && oldId) {
 		stmts.push(
 			deps.db
-				.prepare("UPDATE kb_memories SET status = 'superseded', updated_at = ? WHERE id = ?")
-				.bind(ts, oldId),
-			deps.db.prepare("DELETE FROM kb_memories_fts WHERE memory_id = ?").bind(oldId),
+				.prepare(
+					"UPDATE kb_memories SET status = 'superseded', updated_at = ? WHERE id = ? AND workspace_id = ?",
+				)
+				.bind(ts, oldId, workspaceId),
+			deps.db
+				.prepare("DELETE FROM kb_memories_fts_v2 WHERE memory_id = ? AND workspace_id = ?")
+				.bind(oldId, workspaceId),
 		);
 	}
 
 	stmts.push(
 		deps.db
 			.prepare(
-				`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'kb_memory', ?, 'kb_memory_conflict_resolve', ?, ?, NULL, 'kb_conflict_resolved_toast', '{}', ?)`,
+				`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'kb_memory', ?, 'kb_memory_conflict_resolve', ?, ?, NULL, 'kb_conflict_resolved_toast', '{}', ?)`,
 			)
 			.bind(
 				auditId,
+				workspaceId,
 				id,
 				JSON.stringify({ pending, resolution, oldId }),
 				JSON.stringify({ status: "active", resolution }),
@@ -828,7 +990,7 @@ export async function resolveMemoryConflict(
 		await deleteByIdsBatched(deps.memoriesIndex, [oldId]);
 	}
 	const vec = await embedMemoryText(deps.ai, pending.content);
-	await deps.memoriesIndex.upsert([{ id, values: vec }]);
+	await deps.memoriesIndex.upsert([{ id, values: vec, metadata: { workspace_id: workspaceId } }]);
 
 	return {
 		memory: {
@@ -846,8 +1008,9 @@ export async function deleteMemory(
 	deps: Pick<KbServiceDeps, "db" | "memoriesIndex">,
 	id: string,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<{ memory: KbMemory; auditId: string }> {
-	const prev = await getMemoryById(deps.db, id);
+	const prev = await getMemoryById(deps.db, id, workspaceId);
 	if (!prev || prev.status === "deleted") {
 		throw new KbServiceError(404, "kb_memory_not_found");
 	}
@@ -856,15 +1019,26 @@ export async function deleteMemory(
 	const auditId = makeId("aud");
 	await deps.db.batch([
 		deps.db
-			.prepare("UPDATE kb_memories SET status = 'deleted', updated_at = ? WHERE id = ?")
-			.bind(ts, id),
-		deps.db.prepare("DELETE FROM kb_memories_fts WHERE memory_id = ?").bind(id),
+			.prepare(
+				"UPDATE kb_memories SET status = 'deleted', updated_at = ? WHERE id = ? AND workspace_id = ?",
+			)
+			.bind(ts, id, workspaceId),
+		deps.db
+			.prepare("DELETE FROM kb_memories_fts_v2 WHERE memory_id = ? AND workspace_id = ?")
+			.bind(id, workspaceId),
 		deps.db
 			.prepare(
-				`INSERT INTO audit_actions (id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
-				 VALUES (?, 'kb_memory', ?, 'kb_memory_delete', ?, ?, NULL, 'kb_mem_deleted_toast', '{}', ?)`,
+				`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+				 VALUES (?, ?, 'kb_memory', ?, 'kb_memory_delete', ?, ?, NULL, 'kb_mem_deleted_toast', '{}', ?)`,
 			)
-			.bind(auditId, id, JSON.stringify(prev), JSON.stringify({ status: "deleted" }), ts),
+			.bind(
+				auditId,
+				workspaceId,
+				id,
+				JSON.stringify(prev),
+				JSON.stringify({ status: "deleted" }),
+				ts,
+			),
 	]);
 	await deleteByIdsBatched(deps.memoriesIndex, [id]);
 
@@ -884,12 +1058,13 @@ export async function undoKbAuditAction(
 	deps: Pick<KbServiceDeps, "db" | "ai" | "docsIndex" | "memoriesIndex">,
 	auditId: string,
 	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
 ): Promise<UndoResponse> {
 	const audit = await deps.db
 		.prepare(
-			"SELECT id, entity_type, entity_id, action, previous_state_json, undone_at FROM audit_actions WHERE id = ?",
+			"SELECT id, entity_type, entity_id, action, previous_state_json, undone_at FROM audit_actions WHERE id = ? AND workspace_id = ?",
 		)
-		.bind(auditId)
+		.bind(auditId, workspaceId)
 		.first<AuditRow>();
 
 	if (!audit) {
@@ -903,45 +1078,76 @@ export async function undoKbAuditAction(
 
 	if (audit.action === "kb_document_delete") {
 		const docRow = await deps.db
-			.prepare("SELECT id, title FROM kb_documents WHERE id = ?")
-			.bind(audit.entity_id)
-			.first<{ id: string; title: string }>();
+			.prepare("SELECT id, title, status FROM kb_documents WHERE id = ? AND workspace_id = ?")
+			.bind(audit.entity_id, workspaceId)
+			.first<{ id: string; title: string; status: KbDocumentStatus }>();
 		if (!docRow) throw new KbServiceError(404, "kb_document_not_found");
+
+		if (docRow.status === "deleted") {
+			const globalVectors = await countGlobalActiveVectors(deps.db);
+			if (globalVectors >= GLOBAL_MAX_ACTIVE_VECTORS) {
+				throw new KbServiceError(503, "DEMO_CAPACITY_REACHED");
+			}
+			const docCountRow = await deps.db
+				.prepare(
+					"SELECT COUNT(*) AS count FROM kb_documents WHERE workspace_id = ? AND status IN ('active', 'indexing')",
+				)
+				.bind(workspaceId)
+				.first<{ count: number }>();
+			if ((docCountRow?.count ?? 0) >= MAX_WORKSPACE_KB_DOCS) {
+				throw new KbServiceError(409, "WORKSPACE_DOC_LIMIT_REACHED");
+			}
+		}
 
 		const chunksRes = await deps.db
 			.prepare(
-				"SELECT id, content, heading FROM kb_document_chunks WHERE document_id = ? ORDER BY chunk_index ASC LIMIT 1000",
+				"SELECT id, content, heading FROM kb_document_chunks WHERE document_id = ? AND workspace_id = ? ORDER BY chunk_index ASC LIMIT 1000",
 			)
-			.bind(audit.entity_id)
+			.bind(audit.entity_id, workspaceId)
 			.all<{ id: string; content: string; heading: string | null }>();
 
 		const stmts: D1PreparedStatement[] = [
 			deps.db
-				.prepare("UPDATE kb_documents SET status = 'active', updated_at = ? WHERE id = ?")
-				.bind(ts, audit.entity_id),
+				.prepare(
+					"UPDATE kb_documents SET status = 'active', updated_at = ? WHERE id = ? AND workspace_id = ?",
+				)
+				.bind(ts, audit.entity_id, workspaceId),
 			deps.db
-				.prepare("UPDATE kb_document_chunks SET status = 'active' WHERE document_id = ?")
-				.bind(audit.entity_id),
+				.prepare(
+					"UPDATE kb_document_chunks SET status = 'active' WHERE document_id = ? AND workspace_id = ?",
+				)
+				.bind(audit.entity_id, workspaceId),
 		];
 		for (const ch of chunksRes.results) {
 			stmts.push(
-				deps.db.prepare("DELETE FROM kb_document_chunks_fts WHERE chunk_id = ?").bind(ch.id),
+				deps.db
+					.prepare("DELETE FROM kb_document_chunks_fts_v2 WHERE chunk_id = ? AND workspace_id = ?")
+					.bind(ch.id, workspaceId),
 				deps.db
 					.prepare(
-						"INSERT INTO kb_document_chunks_fts (chunk_id, content, heading) VALUES (?, ?, ?)",
+						"INSERT INTO kb_document_chunks_fts_v2 (chunk_id, workspace_id, content, heading) VALUES (?, ?, ?, ?)",
 					)
-					.bind(ch.id, ch.content, ch.heading ?? ""),
+					.bind(ch.id, workspaceId, ch.content, ch.heading ?? ""),
 			);
 		}
-		stmts.push(
-			deps.db
-				.prepare("UPDATE audit_actions SET undone_at = ? WHERE id = ? AND undone_at IS NULL")
-				.bind(ts, audit.id),
-		);
-		const results = await deps.db.batch(stmts);
-		const lastMeta = results[results.length - 1]?.meta;
-		if (lastMeta && lastMeta.changes === 0) {
+		const claim = await deps.db
+			.prepare(
+				"UPDATE audit_actions SET undone_at = ? WHERE id = ? AND workspace_id = ? AND undone_at IS NULL",
+			)
+			.bind(ts, audit.id, workspaceId)
+			.run();
+		if ((claim.meta?.changes ?? 0) === 0) {
 			throw new KbServiceError(409, "already_undone");
+		}
+		try {
+			await deps.db.batch(stmts);
+		} catch (err) {
+			await deps.db
+				.prepare("UPDATE audit_actions SET undone_at = NULL WHERE id = ? AND workspace_id = ?")
+				.bind(audit.id, workspaceId)
+				.run()
+				.catch(() => undefined);
+			throw err;
 		}
 
 		// Re-embed and re-upsert restored chunks via locked embeddinggemma-2 helper (Invariant #1)
@@ -954,6 +1160,7 @@ export async function undoKbAuditAction(
 			const vectors = chunksRes.results.map((ch, idx) => ({
 				id: ch.id,
 				values: embeddings[idx] ?? [],
+				metadata: { workspace_id: workspaceId },
 			}));
 			await deps.docsIndex.upsert(vectors);
 		}
@@ -972,33 +1179,77 @@ export async function undoKbAuditAction(
 			throw new KbServiceError(400, "missing_previous_state");
 		}
 		const prev = JSON.parse(audit.previous_state_json) as KbMemory;
+		if (prev.id !== audit.entity_id) {
+			throw new KbServiceError(400, "audit_state_mismatch");
+		}
+		const currentMem = await deps.db
+			.prepare("SELECT status FROM kb_memories WHERE id = ? AND workspace_id = ?")
+			.bind(prev.id, workspaceId)
+			.first<{ status: KbMemoryStatus }>();
+		if (
+			currentMem?.status === "deleted" &&
+			(prev.status === "active" || prev.status === "pending_conflict")
+		) {
+			if (prev.status === "active") {
+				const globalVectors = await countGlobalActiveVectors(deps.db);
+				if (globalVectors >= GLOBAL_MAX_ACTIVE_VECTORS) {
+					throw new KbServiceError(503, "DEMO_CAPACITY_REACHED");
+				}
+			}
+			const memCountRow = await deps.db
+				.prepare(
+					"SELECT COUNT(*) AS count FROM kb_memories WHERE workspace_id = ? AND status IN ('active', 'pending_conflict')",
+				)
+				.bind(workspaceId)
+				.first<{ count: number }>();
+			if ((memCountRow?.count ?? 0) >= MAX_WORKSPACE_KB_MEMORIES) {
+				throw new KbServiceError(409, "WORKSPACE_MEMORY_LIMIT_REACHED");
+			}
+		}
 		const stmts: D1PreparedStatement[] = [
 			deps.db
-				.prepare("UPDATE kb_memories SET status = ?, updated_at = ? WHERE id = ?")
-				.bind(prev.status, ts, prev.id),
-			deps.db.prepare("DELETE FROM kb_memories_fts WHERE memory_id = ?").bind(prev.id),
+				.prepare(
+					"UPDATE kb_memories SET status = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+				)
+				.bind(prev.status, ts, prev.id, workspaceId),
+			deps.db
+				.prepare("DELETE FROM kb_memories_fts_v2 WHERE memory_id = ? AND workspace_id = ?")
+				.bind(prev.id, workspaceId),
 		];
 		if (prev.status === "active") {
 			stmts.push(
 				deps.db
-					.prepare("INSERT INTO kb_memories_fts (memory_id, content) VALUES (?, ?)")
-					.bind(prev.id, prev.content),
+					.prepare(
+						"INSERT INTO kb_memories_fts_v2 (memory_id, workspace_id, content) VALUES (?, ?, ?)",
+					)
+					.bind(prev.id, workspaceId, prev.content),
 			);
 		}
-		stmts.push(
-			deps.db
-				.prepare("UPDATE audit_actions SET undone_at = ? WHERE id = ? AND undone_at IS NULL")
-				.bind(ts, audit.id),
-		);
-		const results = await deps.db.batch(stmts);
-		const lastMeta = results[results.length - 1]?.meta;
-		if (lastMeta && lastMeta.changes === 0) {
+		const claim = await deps.db
+			.prepare(
+				"UPDATE audit_actions SET undone_at = ? WHERE id = ? AND workspace_id = ? AND undone_at IS NULL",
+			)
+			.bind(ts, audit.id, workspaceId)
+			.run();
+		if ((claim.meta?.changes ?? 0) === 0) {
 			throw new KbServiceError(409, "already_undone");
+		}
+		try {
+			await deps.db.batch(stmts);
+		} catch (err) {
+			await deps.db
+				.prepare("UPDATE audit_actions SET undone_at = NULL WHERE id = ? AND workspace_id = ?")
+				.bind(audit.id, workspaceId)
+				.run()
+				.catch(() => undefined);
+			throw err;
 		}
 
 		if (prev.status === "active") {
 			const vec = await embedMemoryText(deps.ai, prev.content);
-			await deps.memoriesIndex.upsert([{ id: prev.id, values: vec }]);
+			await deps.memoriesIndex.upsert([
+				{ id: prev.id, values: vec, metadata: { workspace_id: workspaceId } },
+			]);
 		}
 
 		return {

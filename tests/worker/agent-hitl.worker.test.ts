@@ -1,4 +1,4 @@
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { simulateReadableStream, stepCountIs, streamText, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,10 +6,38 @@ import { z } from "zod";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
 import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
 import migration0003Sql from "../../migrations/0003_task_key_counter.sql?raw";
+import migration0004Sql from "../../migrations/0004_workspace_isolation.sql?raw";
 import { getEnabledPluginTools, setPluginEnabled } from "../../src/plugins/registry";
+import { DEFAULT_WORKSPACE_ID } from "../../src/shared/constants";
 import { evaluateToolHitlPolicy } from "../../src/worker/agent/hitl-policy";
 import { prepareAgentStep } from "../../src/worker/agent/prompts";
 import { seedDemoData } from "../../src/worker/db/seed";
+import type { AppEnv } from "../../src/worker/env";
+import worker from "../../src/worker/index";
+
+const TEST_ENV: AppEnv = { ...env, ENVIRONMENT: "local" };
+
+function createMockCtx(): ExecutionContext {
+	return {
+		waitUntil: () => {},
+		passThroughOnException: () => {},
+		props: {},
+	} as unknown as ExecutionContext;
+}
+
+async function fetchWithEnv(url: string, init?: RequestInit): Promise<Response> {
+	return worker.fetch(new Request(url, init), TEST_ENV, createMockCtx());
+}
+
+async function bootstrapSessionCookie(): Promise<{ workspaceId: string; cookie: string }> {
+	const res = await fetchWithEnv("http://localhost/api/session");
+	expect(res.status).toBe(200);
+	const setCookie = res.headers.get("set-cookie");
+	if (!setCookie) throw new Error("Expected Set-Cookie from /api/session");
+	const cookie = setCookie.split(";")[0] ?? "";
+	const body = (await res.json()) as { workspaceId: string };
+	return { workspaceId: body.workspaceId, cookie };
+}
 
 async function execStatements(db: D1Database, sql: string) {
 	const cleaned = sql
@@ -30,17 +58,26 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		await execStatements(env.DB, schemaSql);
 		await execStatements(env.DB, migration0002Sql);
 		await execStatements(env.DB, migration0003Sql);
+		await execStatements(env.DB, migration0004Sql);
 	});
 
 	beforeEach(async () => {
 		await env.DB.batch([
 			env.DB.prepare("DELETE FROM audit_actions"),
+			env.DB.prepare("DELETE FROM kb_memories_fts_v2"),
+			env.DB.prepare("DELETE FROM kb_memories"),
+			env.DB.prepare("DELETE FROM kb_document_chunks_fts_v2"),
+			env.DB.prepare("DELETE FROM kb_document_chunks"),
+			env.DB.prepare("DELETE FROM kb_documents"),
 			env.DB.prepare("DELETE FROM tasks"),
 			env.DB.prepare("DELETE FROM users"),
+			env.DB.prepare("DELETE FROM workspace_plugins"),
 			env.DB.prepare("DELETE FROM installed_plugins"),
+			env.DB.prepare("DELETE FROM workspace_usage"),
 			env.DB.prepare("DELETE FROM counters"),
+			env.DB.prepare("DELETE FROM workspaces"),
 		]);
-		await seedDemoData(env.DB);
+		await seedDemoData(env.DB, DEFAULT_WORKSPACE_ID);
 	});
 
 	it("exposes all 13 tools when plugins are enabled, excludes disabled plugins, and degrades web_search gracefully", async () => {
@@ -111,7 +148,7 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 			}>;
 		};
 		const res = await bulkTool.execute({
-			taskIds: ["t-eng-42", "t-ops-09"],
+			taskIds: [`${DEFAULT_WORKSPACE_ID}-t-eng-42`, `${DEFAULT_WORKSPACE_ID}-t-ops-09`],
 			status: "todo",
 		});
 		expect(res.updatedCount).toBe(2);
@@ -201,7 +238,11 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 							type: "tool-call",
 							toolCallId: "tc-1",
 							toolName: "workspace_manage_member",
-							input: JSON.stringify({ action: "remove", userId: "u-deniz", mode: "hard_delete" }),
+							input: JSON.stringify({
+								action: "remove",
+								userId: `${DEFAULT_WORKSPACE_ID}-u-deniz`,
+								mode: "hard_delete",
+							}),
 						},
 						{
 							type: "finish",
@@ -288,7 +329,11 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 							type: "tool-call",
 							toolCallId: "tc-1",
 							toolName: "workspace_manage_member",
-							input: { action: "remove", userId: "u-deniz", mode: "hard_delete" },
+							input: {
+								action: "remove",
+								userId: `${DEFAULT_WORKSPACE_ID}-u-deniz`,
+								mode: "hard_delete",
+							},
 						},
 						{
 							type: "tool-approval-request",
@@ -339,7 +384,11 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 							type: "tool-call",
 							toolCallId: "tc-2",
 							toolName: "workspace_manage_member",
-							input: { action: "remove", userId: "u-deniz", mode: "hard_delete" },
+							input: {
+								action: "remove",
+								userId: `${DEFAULT_WORKSPACE_ID}-u-deniz`,
+								mode: "hard_delete",
+							},
 						},
 						{
 							type: "tool-approval-request",
@@ -379,48 +428,56 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 	});
 
 	it("supports chat attachment R2 upload -> stream -> delete and rejects invalid extensions and spoofed MIMEs", async () => {
+		const { workspaceId, cookie } = await bootstrapSessionCookie();
+		const threadId = "thread-test01";
+
 		const badForm = new FormData();
-		badForm.append("sessionId", "thread-1");
+		badForm.append("sessionId", threadId);
 		badForm.append("file", new File(["x"], "script.exe", { type: "application/octet-stream" }));
-		const badRes = await exports.default.fetch("http://localhost/api/chat/attachments", {
+		const badRes = await fetchWithEnv("http://localhost/api/chat/attachments", {
 			method: "POST",
+			headers: { Cookie: cookie },
 			body: badForm,
 		});
 		expect(badRes.status).toBe(400);
 
 		const spoofForm = new FormData();
-		spoofForm.append("sessionId", "thread-1");
+		spoofForm.append("sessionId", threadId);
 		spoofForm.append(
 			"file",
 			new File(["<script>alert(1)</script>"], "evil.png", { type: "text/html" }),
 		);
-		const spoofRes = await exports.default.fetch("http://localhost/api/chat/attachments", {
+		const spoofRes = await fetchWithEnv("http://localhost/api/chat/attachments", {
 			method: "POST",
+			headers: { Cookie: cookie },
 			body: spoofForm,
 		});
 		expect(spoofRes.status).toBe(400);
 
 		const goodForm = new FormData();
-		goodForm.append("sessionId", "thread-1");
+		goodForm.append("sessionId", threadId);
 		goodForm.append("file", new File(["hello board"], "notes.md", { type: "text/markdown" }));
-		const upRes = await exports.default.fetch("http://localhost/api/chat/attachments", {
+		const upRes = await fetchWithEnv("http://localhost/api/chat/attachments", {
 			method: "POST",
+			headers: { Cookie: cookie },
 			body: goodForm,
 		});
 		expect(upRes.status).toBe(201);
 		const ref = (await upRes.json()) as { fileId: string; r2Key: string };
+		expect(ref.r2Key).toBe(`workspaces/${workspaceId}/chat-attachments/${threadId}/${ref.fileId}`);
 
-		const getRes = await exports.default.fetch(
-			`http://localhost/api/chat/attachments/thread-1/${ref.fileId}`,
+		const getRes = await fetchWithEnv(
+			`http://localhost/api/chat/attachments/${threadId}/${ref.fileId}`,
+			{ headers: { Cookie: cookie } },
 		);
 		expect(getRes.status).toBe(200);
 		expect(getRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
 		expect(getRes.headers.get("Content-Disposition")).toContain("attachment;");
 		expect(await getRes.text()).toBe("hello board");
 
-		const delRes = await exports.default.fetch(
-			`http://localhost/api/chat/attachments/thread-1/${ref.fileId}`,
-			{ method: "DELETE" },
+		const delRes = await fetchWithEnv(
+			`http://localhost/api/chat/attachments/${threadId}/${ref.fileId}`,
+			{ method: "DELETE", headers: { Cookie: cookie } },
 		);
 		expect(delRes.status).toBe(200);
 	});

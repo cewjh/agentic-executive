@@ -1,10 +1,36 @@
-import { env, exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
 import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
 import migration0003Sql from "../../migrations/0003_task_key_counter.sql?raw";
-import { EMBEDDING_DIMENSIONS } from "../../src/shared/constants";
+import migration0004Sql from "../../migrations/0004_workspace_isolation.sql?raw";
+import { DEFAULT_WORKSPACE_ID, EMBEDDING_DIMENSIONS } from "../../src/shared/constants";
+import type { AppEnv } from "../../src/worker/env";
+import worker from "../../src/worker/index";
 import { loadKnowledgeManifest } from "../../src/worker/kb/manifest";
+
+const TEST_ENV: AppEnv = { ...env, ENVIRONMENT: "local" };
+
+function createMockCtx(): ExecutionContext {
+	return {
+		waitUntil: () => {},
+		passThroughOnException: () => {},
+		props: {},
+	} as unknown as ExecutionContext;
+}
+
+async function fetchWithEnv(url: string, init?: RequestInit): Promise<Response> {
+	return worker.fetch(new Request(url, init), TEST_ENV, createMockCtx());
+}
+
+async function bootstrapSessionCookie(): Promise<string> {
+	const res = await fetchWithEnv("http://localhost/api/session");
+	expect(res.status).toBe(200);
+	const setCookie = res.headers.get("set-cookie");
+	if (!setCookie) throw new Error("Expected Set-Cookie from /api/session");
+	return setCookie.split(";")[0] ?? "";
+}
+
 import { hybridSearchKnowledge } from "../../src/worker/kb/retrieval";
 import {
 	createDocumentUpload,
@@ -38,7 +64,7 @@ function makeFakeVec(seed = 1): number[] {
 }
 
 function makeInMemoryVectorIndex(): VectorMutator & { deleted: string[]; upserted: string[] } {
-	const store = new Map<string, number[]>();
+	const store = new Map<string, { values: number[]; metadata?: Record<string, string> }>();
 	const deleted: string[] = [];
 	const upserted: string[] = [];
 	return {
@@ -46,7 +72,7 @@ function makeInMemoryVectorIndex(): VectorMutator & { deleted: string[]; upserte
 		upserted,
 		async upsert(vectors) {
 			for (const v of vectors) {
-				store.set(v.id, v.values);
+				store.set(v.id, { values: v.values, metadata: v.metadata });
 				upserted.push(v.id);
 			}
 		},
@@ -57,7 +83,15 @@ function makeInMemoryVectorIndex(): VectorMutator & { deleted: string[]; upserte
 			}
 		},
 		async query(_vec, opts) {
-			const matches = [...store.keys()].slice(0, opts.topK).map((id) => ({ id, score: 0.92 }));
+			const matches = [...store.entries()]
+				.filter(([, entry]) => {
+					if (!opts.filter) return true;
+					return Object.entries(opts.filter).every(
+						([k, expected]) => entry.metadata?.[k] === expected,
+					);
+				})
+				.slice(0, opts.topK)
+				.map(([id]) => ({ id, score: 0.92 }));
 			return { matches };
 		},
 	};
@@ -85,27 +119,35 @@ describe("Knowledge Hub R2, FTS5, conflict & zero-zombie lifecycle", () => {
 		await execStatements(env.DB, schemaSql);
 		await execStatements(env.DB, migration0002Sql);
 		await execStatements(env.DB, migration0003Sql);
+		await execStatements(env.DB, migration0004Sql);
 	});
 
 	beforeEach(async () => {
 		await env.DB.batch([
 			env.DB.prepare("DELETE FROM audit_actions"),
+			env.DB.prepare("DELETE FROM kb_memories_fts_v2"),
 			env.DB.prepare("DELETE FROM kb_memories_fts"),
 			env.DB.prepare("DELETE FROM kb_memories"),
+			env.DB.prepare("DELETE FROM kb_document_chunks_fts_v2"),
 			env.DB.prepare("DELETE FROM kb_document_chunks_fts"),
 			env.DB.prepare("DELETE FROM kb_document_chunks"),
 			env.DB.prepare("DELETE FROM kb_documents"),
+			env.DB.prepare("DELETE FROM workspace_plugins"),
+			env.DB.prepare("DELETE FROM workspace_usage"),
+			env.DB.prepare("DELETE FROM workspaces"),
 		]);
 	});
 
 	it("rejects .pptx uploads cleanly via POST /api/kb/documents", async () => {
+		const cookie = await bootstrapSessionCookie();
 		const form = new FormData();
 		form.append(
 			"file",
 			new File(["slides"], "deck.pptx", { type: "application/vnd.ms-powerpoint" }),
 		);
-		const res = await exports.default.fetch("http://localhost/api/kb/documents", {
+		const res = await fetchWithEnv("http://localhost/api/kb/documents", {
 			method: "POST",
+			headers: { Cookie: cookie },
 			body: form,
 		});
 		expect(res.status).toBe(400);
@@ -154,13 +196,21 @@ describe("Knowledge Hub R2, FTS5, conflict & zero-zombie lifecycle", () => {
 				"UPDATE kb_documents SET status = 'active', chunk_count = 1 WHERE id = ?",
 			).bind(upload.document.id),
 			env.DB.prepare(
-				"INSERT INTO kb_document_chunks (id, document_id, chunk_index, content, heading, token_estimate, status, created_at) VALUES (?, ?, 0, ?, 'Security Policy', 10, 'active', ?)",
-			).bind(chunkId, upload.document.id, "Always use scoped JWT tokens.", ts),
+				"INSERT INTO kb_document_chunks (id, workspace_id, document_id, chunk_index, content, heading, token_estimate, status, created_at) VALUES (?, ?, ?, 0, ?, 'Security Policy', 10, 'active', ?)",
+			).bind(
+				chunkId,
+				DEFAULT_WORKSPACE_ID,
+				upload.document.id,
+				"Always use scoped JWT tokens.",
+				ts,
+			),
 			env.DB.prepare(
-				"INSERT INTO kb_document_chunks_fts (chunk_id, content, heading) VALUES (?, ?, ?)",
-			).bind(chunkId, "Always use scoped JWT tokens.", "Security Policy"),
+				"INSERT INTO kb_document_chunks_fts_v2 (chunk_id, workspace_id, content, heading) VALUES (?, ?, ?, ?)",
+			).bind(chunkId, DEFAULT_WORKSPACE_ID, "Always use scoped JWT tokens.", "Security Policy"),
 		]);
-		await docsIndex.upsert([{ id: chunkId, values: makeFakeVec(1) }]);
+		await docsIndex.upsert([
+			{ id: chunkId, values: makeFakeVec(1), metadata: { workspace_id: DEFAULT_WORKSPACE_ID } },
+		]);
 
 		// Search finds it before delete
 		const before = await hybridSearchKnowledge(
@@ -175,7 +225,9 @@ describe("Knowledge Hub R2, FTS5, conflict & zero-zombie lifecycle", () => {
 		expect(docsIndex.deleted).toContain(chunkId);
 
 		// Even if Vectorize still returns stale zombie ID, D1 hydration filters it out (0ms consistency!)
-		await docsIndex.upsert([{ id: chunkId, values: makeFakeVec(1) }]);
+		await docsIndex.upsert([
+			{ id: chunkId, values: makeFakeVec(1), metadata: { workspace_id: DEFAULT_WORKSPACE_ID } },
+		]);
 		const afterDelete = await hybridSearchKnowledge(
 			{ db: env.DB, ai, docsIndex, memoriesIndex },
 			{ query: "JWT tokens" },

@@ -1,3 +1,5 @@
+import { DEFAULT_WORKSPACE_ID } from "../../shared/constants";
+
 export const MAX_MANIFEST_DOCS = 25;
 export const MAX_CORE_MEMORIES = 15;
 export const MAX_MANIFEST_TEXT_CHARS = 220;
@@ -54,28 +56,39 @@ export function sanitizePromptLine(text: string, maxChars: number): string {
  * Strictly filters status = 'active' for zero-zombie consistency (Invariant #2)
  * and relies on composite indexes added in migration 0002 (Invariant #10).
  */
-export async function loadKnowledgeManifest(db: D1Database): Promise<KnowledgeManifest> {
+export async function loadKnowledgeManifest(
+	db: D1Database,
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<KnowledgeManifest> {
 	const [docsRes, docsCountRes, coreMemsRes, memsCountRes] = await db.batch([
 		db
 			.prepare(
 				`SELECT id, title, summary, filename
 				 FROM kb_documents
-				 WHERE status = 'active'
+				 WHERE workspace_id = ? AND status = 'active'
 				 ORDER BY updated_at DESC
 				 LIMIT ?`,
 			)
-			.bind(MAX_MANIFEST_DOCS),
-		db.prepare("SELECT COUNT(*) AS count FROM kb_documents WHERE status = 'active'"),
+			.bind(workspaceId, MAX_MANIFEST_DOCS),
+		db
+			.prepare(
+				"SELECT COUNT(*) AS count FROM kb_documents WHERE workspace_id = ? AND status = 'active'",
+			)
+			.bind(workspaceId),
 		db
 			.prepare(
 				`SELECT id, kind, content
 				 FROM kb_memories
-				 WHERE status = 'active' AND kind IN ('rule', 'preference')
+				 WHERE workspace_id = ? AND status = 'active' AND kind IN ('rule', 'preference')
 				 ORDER BY updated_at DESC
 				 LIMIT ?`,
 			)
-			.bind(MAX_CORE_MEMORIES),
-		db.prepare("SELECT COUNT(*) AS count FROM kb_memories WHERE status = 'active'"),
+			.bind(workspaceId, MAX_CORE_MEMORIES),
+		db
+			.prepare(
+				"SELECT COUNT(*) AS count FROM kb_memories WHERE workspace_id = ? AND status = 'active'",
+			)
+			.bind(workspaceId),
 	]);
 
 	const documents = (docsRes?.results ?? []) as KnowledgeManifestDoc[];

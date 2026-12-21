@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE_ID } from "../../shared/constants";
 import { createWorkspaceTools } from "../../worker/agent/tools/workspace-tools";
 import type { ExecutivePlugin } from "../contract";
 
@@ -19,5 +20,10 @@ export const workspaceHubPlugin: ExecutivePlugin = {
 		{ name: "workspace_manage_member", riskTier: 3 },
 	],
 	createTools: (ctx) =>
-		createWorkspaceTools(ctx.env.DB, ctx.locale, ctx.replyLanguageMode ?? "auto"),
+		createWorkspaceTools(
+			ctx.env.DB,
+			ctx.locale,
+			ctx.replyLanguageMode ?? "auto",
+			ctx.workspaceId ?? DEFAULT_WORKSPACE_ID,
+		),
 };
