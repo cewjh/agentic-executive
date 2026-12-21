@@ -1,5 +1,6 @@
 import { Brain, PencilSimple, Plus, Trash } from "@phosphor-icons/react";
 import { type FormEvent, useId, useMemo, useState } from "react";
+import { MAX_WORKSPACE_KB_MEMORIES } from "../../../shared/constants";
 import type { KbMemory, KbMemoryKind } from "../../../shared/types";
 import { Badge, Button, EmptyState, Select, Textarea } from "../../components/ui";
 import * as m from "../../paraglide/messages.js";
@@ -7,6 +8,7 @@ import { ConflictCard } from "./ConflictCard";
 
 export interface MemoriesTabProps {
 	memories: readonly KbMemory[];
+	maxMemories?: number;
 	onAdd: (payload: { kind: KbMemoryKind; content: string }) => Promise<boolean>;
 	onResolveConflict: (
 		id: string,
@@ -46,6 +48,7 @@ function memoryStatusLabel(status: KbMemory["status"]): string {
 
 export function MemoriesTab({
 	memories,
+	maxMemories = MAX_WORKSPACE_KB_MEMORIES,
 	onAdd,
 	onResolveConflict,
 	onInspect,
@@ -59,10 +62,14 @@ export function MemoriesTab({
 	const byId = useMemo(() => new Map(memories.map((mem) => [mem.id, mem])), [memories]);
 	const conflicts = memories.filter((mem) => mem.status === "pending_conflict");
 	const regular = memories.filter((mem) => mem.status !== "pending_conflict");
+	const activeMemCount = memories.filter(
+		(mem) => mem.status === "active" || mem.status === "pending_conflict",
+	).length;
+	const limitReached = activeMemCount >= maxMemories;
 
 	const handleSubmit = async (e: FormEvent) => {
 		e.preventDefault();
-		if (!content.trim()) return;
+		if (!content.trim() || limitReached) return;
 		setSaving(true);
 		try {
 			const ok = await onAdd({ kind, content: content.trim() });
@@ -85,9 +92,17 @@ export function MemoriesTab({
 					borderColor: "var(--border-hairline)",
 				}}
 			>
-				<h2 className="text-[14px] font-medium" style={{ color: "var(--ink-primary)" }}>
-					{m.kb_mem_add_title()}
-				</h2>
+				<div className="flex items-center justify-between gap-2">
+					<h2 className="text-[14px] font-medium" style={{ color: "var(--ink-primary)" }}>
+						{m.kb_mem_add_title()}
+					</h2>
+					<span
+						className="font-mono text-[12px] tabular-nums"
+						style={{ color: limitReached ? "var(--status-warn)" : "var(--ink-muted)" }}
+					>
+						{m.kb_mem_quota_hint({ used: activeMemCount, limit: maxMemories })}
+					</span>
+				</div>
 				<Textarea
 					id={`${idPrefix}-content`}
 					label={m.kb_mem_content_label()}
@@ -95,7 +110,13 @@ export function MemoriesTab({
 					onChange={(e) => setContent(e.target.value)}
 					required
 					maxLength={2000}
+					disabled={limitReached}
 				/>
+				{limitReached && (
+					<p role="status" className="text-[12px]" style={{ color: "var(--status-warn)" }}>
+						{m.kb_mem_limit_reached({ limit: maxMemories })}
+					</p>
+				)}
 				<div className="flex flex-wrap items-end justify-between gap-2">
 					<div className="w-44">
 						<Select
@@ -103,6 +124,7 @@ export function MemoriesTab({
 							label={m.kb_mem_kind_label()}
 							value={kind}
 							onChange={(e) => setKind(e.target.value as KbMemoryKind)}
+							disabled={limitReached}
 						>
 							{KINDS.map((k) => (
 								<option key={k} value={k}>
@@ -111,7 +133,12 @@ export function MemoriesTab({
 							))}
 						</Select>
 					</div>
-					<Button variant="primary" size="sm" type="submit" disabled={saving || !content.trim()}>
+					<Button
+						variant="primary"
+						size="sm"
+						type="submit"
+						disabled={saving || limitReached || !content.trim()}
+					>
 						<Plus size={14} weight="regular" aria-hidden="true" />
 						{m.common_save()}
 					</Button>

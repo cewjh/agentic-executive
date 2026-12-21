@@ -1,5 +1,6 @@
 import { Brain, FileText, MagnifyingGlass, WarningCircle } from "@phosphor-icons/react";
 import { type FormEvent, useState } from "react";
+import { MAX_WORKSPACE_KB_DOCS, MAX_WORKSPACE_KB_MEMORIES } from "../../../shared/constants";
 import type { KbDocument, KbMemory, KbMemoryKind, KbSearchResult } from "../../../shared/types";
 import { Badge, Button, EmptyState, Input, Tabs } from "../../components/ui";
 import { searchKb } from "../../lib/api";
@@ -13,6 +14,8 @@ export interface KnowledgeHubViewProps {
 	documents: readonly KbDocument[];
 	memories: readonly KbMemory[];
 	activeIngests: ReadonlyArray<{ workflowId: string; filename: string }>;
+	maxDocs?: number;
+	maxMemories?: number;
 	onUploadDocument: (file: File) => Promise<void>;
 	onIngestComplete: (workflowId: string) => void;
 	onDeleteDocument: (doc: KbDocument) => Promise<void>;
@@ -29,6 +32,8 @@ export function KnowledgeHubView({
 	documents,
 	memories,
 	activeIngests,
+	maxDocs = MAX_WORKSPACE_KB_DOCS,
+	maxMemories = MAX_WORKSPACE_KB_MEMORIES,
 	onUploadDocument,
 	onIngestComplete,
 	onDeleteDocument,
@@ -217,6 +222,7 @@ export function KnowledgeHubView({
 				<DocumentsTab
 					documents={documents}
 					activeIngests={activeIngests}
+					maxDocs={maxDocs}
 					onUpload={onUploadDocument}
 					onIngestComplete={onIngestComplete}
 					onInspect={(documentId) => openSidePane({ kind: "kb-doc", documentId })}
@@ -225,6 +231,7 @@ export function KnowledgeHubView({
 			) : (
 				<MemoriesTab
 					memories={memories}
+					maxMemories={maxMemories}
 					onAdd={onAddMemory}
 					onResolveConflict={onResolveConflict}
 					onInspect={(memoryId) => openSidePane({ kind: "kb-memory", memoryId })}

@@ -205,7 +205,7 @@
 	"kb_tab_documents": "Documents",
 	"kb_tab_memories": "Memories",
 	"kb_upload_title": "Drop a file or choose from disk",
-	"kb_upload_hint": "Supported: MD, TXT, PDF (10 MiB); DOCX, XLSX, CSV, HTML, images (4 MiB). PPTX is not supported here.",
+	"kb_upload_hint": "Supported: MD, TXT, PDF, DOCX, XLSX, CSV, HTML, images (max 4 MiB). PPTX is not supported here.",
 	"kb_upload_button": "Choose file",
 	"kb_uploading": "Uploading…",
 	"kb_upload_duplicate": "Identical document already indexed.",
@@ -384,5 +384,32 @@
 	"chat_hitl_mode_reassign_and_archive": "Reassign & archive",
 	"chat_hitl_target_member": "Member: {name}",
 	"chat_hitl_reassign_to": "Reassigning open tasks to: {name}",
-	"chat_kb_ingest_duplicate": "Identical document is already active in Knowledge Hub."
+	"chat_kb_ingest_duplicate": "Identical document is already active in Knowledge Hub.",
+
+	"session_demo_badge": "Demo · {hours}h",
+	"session_demo_tooltip": "Private browser-scoped sandbox. Data expires automatically after {hours} hours.",
+	"session_reset_button": "Reset demo workspace",
+	"session_reset_dialog_title": "Reset demo workspace?",
+	"session_reset_dialog_body": "All chat threads, documents, memories, and workspace changes in this browser session will be permanently cleared and restored to the default sample data.",
+	"session_reset_confirm": "Reset workspace",
+	"session_reset_done_toast": "Demo workspace reset.",
+	"session_reset_failed_toast": "Could not reset workspace. Please try again.",
+
+	"chat_quota_counter_label": "Daily message quota: {used} of {limit}",
+	"chat_limit_rate_limited": "Too fast — retry in {seconds}s.",
+	"chat_limit_daily_exceeded": "Daily demo limit reached ({used}/{limit}) · resets at 00:00 UTC.",
+	"chat_limit_global_capacity": "Demo capacity reached · resets at 00:00 UTC.",
+	"chat_limit_message_too_long": "Message exceeds {limit} character limit.",
+	"chat_thread_limit_reached": "Maximum of {limit} threads reached. Delete one to create a new thread.",
+	"chat_att_limit_reached": "Maximum of {limit} attachments per message.",
+
+	"kb_doc_quota_hint": "{used} / {limit} docs · max 4 MB",
+	"kb_doc_limit_reached": "Document limit reached ({limit}). Delete a document to upload another.",
+	"kb_mem_quota_hint": "{used} / {limit}",
+	"kb_mem_limit_reached": "Memory limit reached ({limit}). Remove an entry to add another.",
+	"kb_upload_daily_limit": "Daily upload limit reached · resets at 00:00 UTC.",
+	"error_rate_limited": "Too many requests. Wait {seconds}s and try again.",
+	"error_demo_capacity": "Demo capacity reached · resets at 00:00 UTC.",
+	"workspace_task_limit_reached": "Task limit reached ({limit}). Delete a task to create another.",
+	"workspace_user_limit_reached": "Team member limit reached ({limit}). Remove a member to add another."
 }

@@ -13,6 +13,7 @@ import type {
 	MemorySaveResponse,
 	PluginSummary,
 	RemoveUserMode,
+	SessionInfo,
 	TaskPriority,
 	TaskStatus,
 	TaskWithDerived,
@@ -25,24 +26,67 @@ export class ApiError extends Error {
 	constructor(
 		public readonly status: number,
 		public readonly code: string,
+		public readonly retryAfterSec?: number,
 	) {
 		super(code);
 	}
 }
 
+function parseRetryAfterSec(res: Response, bodyRetryAfter: unknown): number | undefined {
+	if (typeof bodyRetryAfter === "number" && Number.isFinite(bodyRetryAfter)) {
+		return Math.max(0, Math.ceil(bodyRetryAfter));
+	}
+	const header = res.headers.get("Retry-After");
+	if (header) {
+		const parsed = Number(header);
+		if (Number.isFinite(parsed)) {
+			return Math.max(0, Math.ceil(parsed));
+		}
+	}
+	return undefined;
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 	const res = await fetch(url, {
+		credentials: "same-origin",
 		...init,
 		headers: {
 			...(init?.body ? { "Content-Type": "application/json" } : {}),
 			...init?.headers,
 		},
 	});
-	const data = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
+	const data = (await res.json().catch(() => null)) as
+		| (T & { error?: string; retryAfterSec?: unknown })
+		| null;
 	if (!res.ok) {
-		throw new ApiError(res.status, data?.error ?? `http_${res.status}`);
+		throw new ApiError(
+			res.status,
+			data?.error ?? `http_${res.status}`,
+			parseRetryAfterSec(res, data?.retryAfterSec),
+		);
 	}
 	return data as T;
+}
+
+// --- Session API ---
+
+let inFlightSession: Promise<SessionInfo> | null = null;
+
+export async function fetchSession(): Promise<SessionInfo> {
+	if (inFlightSession) {
+		return inFlightSession;
+	}
+	inFlightSession = requestJson<SessionInfo>("/api/session").finally(() => {
+		inFlightSession = null;
+	});
+	return inFlightSession;
+}
+
+export async function resetSession(threadIds?: string[]): Promise<SessionInfo> {
+	return requestJson<SessionInfo>("/api/session/reset", {
+		method: "POST",
+		body: threadIds && threadIds.length > 0 ? JSON.stringify({ threadIds }) : undefined,
+	});
 }
 
 export async function fetchPlugins(): Promise<PluginSummary[]> {
@@ -197,12 +241,20 @@ export async function uploadKbDocument(
 	form.append("file", file);
 	if (title?.trim()) form.append("title", title.trim());
 	if (docFamilyId?.trim()) form.append("docFamilyId", docFamilyId.trim());
-	const res = await fetch("/api/kb/documents", { method: "POST", body: form });
+	const res = await fetch("/api/kb/documents", {
+		method: "POST",
+		credentials: "same-origin",
+		body: form,
+	});
 	const data = (await res.json().catch(() => null)) as
-		| (KbUploadResponse & { error?: string })
+		| (KbUploadResponse & { error?: string; retryAfterSec?: unknown })
 		| null;
 	if (!res.ok) {
-		throw new ApiError(res.status, data?.error ?? `http_${res.status}`);
+		throw new ApiError(
+			res.status,
+			data?.error ?? `http_${res.status}`,
+			parseRetryAfterSec(res, data?.retryAfterSec),
+		);
 	}
 	return data as KbUploadResponse;
 }
@@ -288,12 +340,20 @@ export async function uploadChatAttachment(
 	const form = new FormData();
 	form.append("sessionId", sessionId);
 	form.append("file", file);
-	const res = await fetch("/api/chat/attachments", { method: "POST", body: form });
+	const res = await fetch("/api/chat/attachments", {
+		method: "POST",
+		credentials: "same-origin",
+		body: form,
+	});
 	const data = (await res.json().catch(() => null)) as
-		| (ChatAttachmentRef & { error?: string })
+		| (ChatAttachmentRef & { error?: string; retryAfterSec?: unknown })
 		| null;
 	if (!res.ok) {
-		throw new ApiError(res.status, data?.error ?? `http_${res.status}`);
+		throw new ApiError(
+			res.status,
+			data?.error ?? `http_${res.status}`,
+			parseRetryAfterSec(res, data?.retryAfterSec),
+		);
 	}
 	return data as ChatAttachmentRef;
 }

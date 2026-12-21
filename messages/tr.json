@@ -205,7 +205,7 @@
 	"kb_tab_documents": "Dokümanlar",
 	"kb_tab_memories": "Hafıza",
 	"kb_upload_title": "Dosyayı buraya bırakın veya diskten seçin",
-	"kb_upload_hint": "Desteklenen: MD, TXT, PDF (10 MiB); DOCX, XLSX, CSV, HTML, görseller (4 MiB). PPTX desteklenmez.",
+	"kb_upload_hint": "Desteklenen: MD, TXT, PDF, DOCX, XLSX, CSV, HTML, görseller (maks 4 MiB). PPTX desteklenmez.",
 	"kb_upload_button": "Dosya seç",
 	"kb_uploading": "Yükleniyor…",
 	"kb_upload_duplicate": "Aynı doküman zaten dizine eklenmiş.",
@@ -384,5 +384,32 @@
 	"chat_hitl_mode_reassign_and_archive": "Yeniden ata ve arşivle",
 	"chat_hitl_target_member": "Üye: {name}",
 	"chat_hitl_reassign_to": "Açık görevlerin atanacağı kişi: {name}",
-	"chat_kb_ingest_duplicate": "Aynı doküman Bilgi Merkezi'nde zaten aktif."
+	"chat_kb_ingest_duplicate": "Aynı doküman Bilgi Merkezi'nde zaten aktif.",
+
+	"session_demo_badge": "Demo · {hours}s",
+	"session_demo_tooltip": "Tarayıcıya özel geçici çalışma alanı. Veriler {hours} saat sonra otomatik silinir.",
+	"session_reset_button": "Demo alanını sıfırla",
+	"session_reset_dialog_title": "Demo çalışma alanı sıfırlansın mı?",
+	"session_reset_dialog_body": "Bu tarayıcı oturumundaki tüm sohbetler, dokümanlar, hafıza kayıtları ve görev değişiklikleri kalıcı olarak temizlenecek ve varsayılan örnek veriler yüklenecektir.",
+	"session_reset_confirm": "Alanı sıfırla",
+	"session_reset_done_toast": "Demo çalışma alanı sıfırlandı.",
+	"session_reset_failed_toast": "Çalışma alanı sıfırlanamadı. Lütfen tekrar deneyin.",
+
+	"chat_quota_counter_label": "Günlük mesaj kotası: {used} / {limit}",
+	"chat_limit_rate_limited": "Çok hızlı istek — {seconds} sn içinde tekrar deneyin.",
+	"chat_limit_daily_exceeded": "Günlük demo limiti doldu ({used}/{limit}) · 00:00 UTC'de yenilenir.",
+	"chat_limit_global_capacity": "Demo günlük kapasitesine ulaştı · 00:00 UTC'de yenilenir.",
+	"chat_limit_message_too_long": "Mesaj {limit} karakter sınırını aşıyor.",
+	"chat_thread_limit_reached": "En fazla {limit} sohbet açılabilir. Yeni sohbet için birini silin.",
+	"chat_att_limit_reached": "Mesaj başına en fazla {limit} dosya eklenebilir.",
+
+	"kb_doc_quota_hint": "{used} / {limit} doküman · maks 4 MB",
+	"kb_doc_limit_reached": "Doküman sınırına ulaşıldı ({limit}). Yeni dosya yüklemek için bir doküman silin.",
+	"kb_mem_quota_hint": "{used} / {limit}",
+	"kb_mem_limit_reached": "Hafıza sınırına ulaşıldı ({limit}). Yeni kayıt eklemek için bir kaydı silin.",
+	"kb_upload_daily_limit": "Günlük yükleme limiti doldu · 00:00 UTC'de yenilenir.",
+	"error_rate_limited": "Çok fazla istek. {seconds} sn bekleyip tekrar deneyin.",
+	"error_demo_capacity": "Demo günlük kapasitesine ulaştı · 00:00 UTC'de yenilenir.",
+	"workspace_task_limit_reached": "Görev sınırına ulaşıldı ({limit}). Yeni görev için bir görevi silin.",
+	"workspace_user_limit_reached": "Ekip üyesi sınırına ulaşıldı ({limit}). Yeni üye eklemek için bir üyeyi çıkarın."
 }

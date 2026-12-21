@@ -1,9 +1,10 @@
 import { useAgentChat } from "@cloudflare/ai-chat/react";
 import { Broom, Sparkle, WarningCircle } from "@phosphor-icons/react";
 import { useAgent } from "agents/react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PluginId } from "../../../shared/constants";
 import type {
+	ChatLimitNotice,
 	ExecutiveAgentState,
 	KbDocument,
 	KbMemory,
@@ -12,6 +13,8 @@ import type {
 	StarterSkill,
 	TaskWithDerived,
 	User,
+	WorkspaceLimits,
+	WorkspaceQuota,
 } from "../../../shared/types";
 import { Badge, Button } from "../../components/ui";
 import { ApiError, deleteChatAttachment, uploadChatAttachment } from "../../lib/api";
@@ -24,47 +27,65 @@ import { MessageList } from "./MessageList";
 import { SkillStarters } from "./SkillStarters";
 import { type ChatThreadMeta, ThreadList } from "./ThreadList";
 
-const THREADS_STORAGE_KEY = "executive-chat-threads-v1";
-const ACTIVE_THREAD_KEY = "executive-chat-active-thread-v1";
-
-function loadThreads(): ChatThreadMeta[] {
-	try {
-		const raw = window.localStorage.getItem(THREADS_STORAGE_KEY);
-		if (raw) {
-			const parsed = JSON.parse(raw) as ChatThreadMeta[];
-			if (Array.isArray(parsed) && parsed.length > 0) {
-				return parsed;
-			}
-		}
-	} catch {
-		// ignore storage errors
-	}
-	return [{ id: "default-thread", title: m.chat_thread_default_title(), updatedAt: Date.now() }];
+function threadsStorageKey(workspaceId: string): string {
+	return `executive-chat-threads-v2:${workspaceId}`;
 }
 
-function saveThreads(threads: readonly ChatThreadMeta[]): void {
-	try {
-		window.localStorage.setItem(THREADS_STORAGE_KEY, JSON.stringify(threads));
-	} catch {
-		// ignore quota errors
-	}
-}
-
-function loadActiveThreadId(threads: readonly ChatThreadMeta[]): string {
-	try {
-		const saved = window.localStorage.getItem(ACTIVE_THREAD_KEY);
-		if (saved && threads.some((t) => t.id === saved)) return saved;
-	} catch {
-		// ignore storage errors
-	}
-	return threads[0]?.id ?? "default-thread";
+function activeThreadStorageKey(workspaceId: string): string {
+	return `executive-chat-active-thread-v2:${workspaceId}`;
 }
 
 function createThreadId(): string {
 	return `thread-${crypto.randomUUID().slice(0, 8)}`;
 }
 
+function saveThreads(workspaceId: string, threads: readonly ChatThreadMeta[]): void {
+	try {
+		window.localStorage.setItem(threadsStorageKey(workspaceId), JSON.stringify(threads));
+	} catch {
+		// ignore quota errors
+	}
+}
+
+function loadThreads(workspaceId: string): ChatThreadMeta[] {
+	try {
+		const raw = window.localStorage.getItem(threadsStorageKey(workspaceId));
+		if (raw) {
+			const parsed = JSON.parse(raw) as ChatThreadMeta[];
+			if (Array.isArray(parsed)) {
+				const valid = parsed.filter(
+					(t) => t && typeof t.id === "string" && t.id.length > 0 && t.id !== "default-thread",
+				);
+				if (valid.length > 0) {
+					return valid;
+				}
+			}
+		}
+	} catch {
+		// ignore storage errors
+	}
+	const initial: ChatThreadMeta[] = [
+		{ id: createThreadId(), title: m.chat_thread_default_title(), updatedAt: Date.now() },
+	];
+	saveThreads(workspaceId, initial);
+	return initial;
+}
+
+function loadActiveThreadId(workspaceId: string, threads: readonly ChatThreadMeta[]): string {
+	try {
+		const saved = window.localStorage.getItem(activeThreadStorageKey(workspaceId));
+		if (saved && threads.some((t) => t.id === saved)) return saved;
+	} catch {
+		// ignore storage errors
+	}
+	return threads[0]?.id ?? createThreadId();
+}
+
 export interface ExecutiveChatViewProps {
+	workspaceId: string;
+	initialQuota?: WorkspaceQuota;
+	limits: WorkspaceLimits;
+	onQuotaUpdate?: (quota: WorkspaceQuota) => void;
 	enabledPlugins: ReadonlySet<PluginId>;
 	enabledOperationalCount: number;
 	tasks: readonly TaskWithDerived[];
@@ -79,15 +100,47 @@ export interface ExecutiveChatViewProps {
 	) => Promise<boolean>;
 }
 
-interface ChatSessionProps extends Omit<ExecutiveChatViewProps, "enabledOperationalCount"> {
+interface ChatSessionProps
+	extends Omit<ExecutiveChatViewProps, "enabledOperationalCount" | "onQuotaUpdate"> {
 	threadId: string;
 	isStandalone: boolean;
+	quota?: WorkspaceQuota;
+	onQuotaChange: (quota: WorkspaceQuota) => void;
 	onUserMessageTitle: (text: string) => void;
 }
 
+function parseChatLimitNotice(raw: unknown): ChatLimitNotice | null {
+	if (!raw || typeof raw !== "object") return null;
+	const obj = raw as Record<string, unknown>;
+	const code = obj.code;
+	if (
+		code !== "RATE_LIMITED" &&
+		code !== "DAILY_CHAT_QUOTA_EXCEEDED" &&
+		code !== "DEMO_CAPACITY_REACHED" &&
+		code !== "MESSAGE_TOO_LONG" &&
+		code !== "TOO_MANY_ATTACHMENTS"
+	) {
+		return null;
+	}
+	return {
+		code,
+		retryAfterSec:
+			typeof obj.retryAfterSec === "number" && Number.isFinite(obj.retryAfterSec)
+				? Math.max(1, Math.ceil(obj.retryAfterSec))
+				: undefined,
+		resetAt: typeof obj.resetAt === "string" ? obj.resetAt : undefined,
+		used: typeof obj.used === "number" && Number.isFinite(obj.used) ? obj.used : undefined,
+		limit: typeof obj.limit === "number" && Number.isFinite(obj.limit) ? obj.limit : undefined,
+	};
+}
+
 function ChatSession({
+	workspaceId,
 	threadId,
 	isStandalone,
+	quota,
+	limits,
+	onQuotaChange,
 	enabledPlugins,
 	tasks,
 	users,
@@ -105,23 +158,44 @@ function ChatSession({
 	const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
 	const [replyLanguageMode, setReplyLanguageMode] = useState<ReplyLanguageMode>("auto");
 	const [privacyMode, setPrivacyMode] = useState<PrivacyMode>("standard");
+	const [limitNotice, setLimitNotice] = useState<ChatLimitNotice | null>(null);
+	const [retryRemainingSec, setRetryRemainingSec] = useState<number>(0);
 	const [liveStatus, setLiveStatus] = useState<{
 		code: string;
 		params?: Record<string, string | number>;
 	} | null>(null);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+	const attachmentsCountRef = useRef(0);
+	attachmentsCountRef.current = attachments.length;
 	const optionsRef = useRef({ locale, replyLanguageMode, privacyMode });
 	optionsRef.current = { locale, replyLanguageMode, privacyMode };
 
+	useEffect(() => {
+		if (limitNotice?.code !== "RATE_LIMITED" || retryRemainingSec <= 0) return;
+		const timer = window.setInterval(() => {
+			setRetryRemainingSec((prev) => {
+				if (prev <= 1) {
+					setLimitNotice((cur) => (cur?.code === "RATE_LIMITED" ? null : cur));
+					return 0;
+				}
+				return prev - 1;
+			});
+		}, 1000);
+		return () => window.clearInterval(timer);
+	}, [limitNotice?.code, retryRemainingSec]);
+
 	const agent = useAgent<ExecutiveAgentState>({
 		agent: "executive-chat-agent",
-		name: threadId,
+		name: `${workspaceId}--${threadId}`,
 		onStateUpdate: (nextState) => {
 			if (nextState?.replyLanguageMode) {
 				setReplyLanguageMode(nextState.replyLanguageMode);
 			}
 			if (nextState?.privacyMode) {
 				setPrivacyMode(nextState.privacyMode);
+			}
+			if (nextState?.quota) {
+				onQuotaChange(nextState.quota);
 			}
 		},
 	});
@@ -157,6 +231,16 @@ function ChatSession({
 							: undefined;
 					setLiveStatus({ code: raw.code, params });
 				}
+			} else if (part.type === "data-limit") {
+				const parsed = parseChatLimitNotice(part.data);
+				if (parsed) {
+					setLimitNotice(parsed);
+					if (parsed.code === "RATE_LIMITED") {
+						setRetryRemainingSec(parsed.retryAfterSec ?? 10);
+					} else {
+						setRetryRemainingSec(0);
+					}
+				}
 			}
 		},
 		onTurnEnd: () => {
@@ -167,10 +251,57 @@ function ChatSession({
 
 	const isBusy = status === "submitted" || status === "streaming" || isStreaming;
 
+	const dailyQuotaExceeded =
+		limitNotice?.code === "DAILY_CHAT_QUOTA_EXCEEDED" ||
+		Boolean(quota && quota.chatTurnsUsed >= quota.chatTurnsLimit);
+	const globalCapacityReached = limitNotice?.code === "DEMO_CAPACITY_REACHED";
+	const rateLimited = limitNotice?.code === "RATE_LIMITED" && retryRemainingSec > 0;
+	const limitLocked = rateLimited || dailyQuotaExceeded || globalCapacityReached;
+
+	let limitNoticeText: string | null = null;
+	let limitNoticeTone: "muted" | "warn" | "danger" = "warn";
+	if (rateLimited) {
+		limitNoticeText = m.chat_limit_rate_limited({ seconds: retryRemainingSec });
+		limitNoticeTone = "warn";
+	} else if (dailyQuotaExceeded) {
+		const used = limitNotice?.used ?? quota?.chatTurnsUsed ?? 0;
+		const limit = limitNotice?.limit ?? quota?.chatTurnsLimit ?? 0;
+		limitNoticeText = m.chat_limit_daily_exceeded({ used, limit });
+		limitNoticeTone = "danger";
+	} else if (globalCapacityReached) {
+		limitNoticeText = m.chat_limit_global_capacity();
+		limitNoticeTone = "danger";
+	} else if (limitNotice?.code === "MESSAGE_TOO_LONG") {
+		limitNoticeText = m.chat_limit_message_too_long({
+			limit: limitNotice.limit ?? limits.maxMessageChars,
+		});
+		limitNoticeTone = "warn";
+	} else if (limitNotice?.code === "TOO_MANY_ATTACHMENTS") {
+		limitNoticeText = m.chat_att_limit_reached({
+			limit: limitNotice.limit ?? limits.maxAttachmentsPerTurn,
+		});
+		limitNoticeTone = "warn";
+	}
+
 	const handleAddFiles = useCallback(
 		async (fileList: FileList | File[]) => {
 			const files = Array.from(fileList);
-			for (const file of files) {
+			const remaining = Math.max(0, limits.maxAttachmentsPerTurn - attachmentsCountRef.current);
+			if (remaining <= 0) {
+				pushToast({
+					message: m.chat_att_limit_reached({ limit: limits.maxAttachmentsPerTurn }),
+					tone: "warn",
+				});
+				return;
+			}
+			const accepted = files.slice(0, remaining);
+			if (files.length > remaining) {
+				pushToast({
+					message: m.chat_att_limit_reached({ limit: limits.maxAttachmentsPerTurn }),
+					tone: "warn",
+				});
+			}
+			for (const file of accepted) {
 				const tempId = `tmp-${crypto.randomUUID().slice(0, 8)}`;
 				setAttachments((prev) => [...prev, { tempId, filename: file.name, status: "uploading" }]);
 				try {
@@ -185,12 +316,16 @@ function ChatSession({
 							? m.chat_att_error_unsupported()
 							: err instanceof ApiError && err.code === "ATTACHMENT_TOO_LARGE"
 								? m.chat_att_error_too_large()
-								: m.chat_att_error_failed();
+								: err instanceof ApiError && err.code === "RATE_LIMITED"
+									? m.error_rate_limited({ seconds: err.retryAfterSec ?? 10 })
+									: err instanceof ApiError && err.code === "DEMO_CAPACITY_REACHED"
+										? m.error_demo_capacity()
+										: m.chat_att_error_failed();
 					pushToast({ message: msg, tone: "danger" });
 				}
 			}
 		},
-		[threadId, pushToast],
+		[threadId, limits.maxAttachmentsPerTurn, pushToast],
 	);
 
 	const handleRemoveAttachment = useCallback(
@@ -208,6 +343,7 @@ function ChatSession({
 
 	const dispatchText = useCallback(
 		(rawText: string, includeAttachments: boolean) => {
+			if (limitLocked) return;
 			const trimmed = rawText.trim();
 			const readyRefs = includeAttachments
 				? attachments.filter((a) => a.ref).map((a) => a.ref as NonNullable<DraftAttachment["ref"]>)
@@ -221,6 +357,9 @@ function ChatSession({
 			const composed = [trimmed, ...attLines].filter(Boolean).join("\n\n");
 
 			clearError();
+			setLimitNotice((cur) =>
+				cur?.code === "MESSAGE_TOO_LONG" || cur?.code === "TOO_MANY_ATTACHMENTS" ? null : cur,
+			);
 			onUserMessageTitle(trimmed || readyRefs[0]?.filename || m.chat_thread_default_title());
 			void sendMessage({ text: composed });
 			if (includeAttachments) {
@@ -228,7 +367,7 @@ function ChatSession({
 				setAttachments([]);
 			}
 		},
-		[attachments, clearError, onUserMessageTitle, sendMessage],
+		[attachments, clearError, limitLocked, onUserMessageTitle, sendMessage],
 	);
 
 	const handleSelectSkill = useCallback(
@@ -354,7 +493,12 @@ function ChatSession({
 				)}
 				<Composer
 					value={input}
-					onChange={setInput}
+					onChange={(next) => {
+						setInput(next);
+						setLimitNotice((cur) =>
+							cur?.code === "MESSAGE_TOO_LONG" || cur?.code === "TOO_MANY_ATTACHMENTS" ? null : cur,
+						);
+					}}
 					onSend={() => dispatchText(input, true)}
 					onStop={() => void stop()}
 					isBusy={isBusy}
@@ -366,6 +510,11 @@ function ChatSession({
 					privacyMode={privacyMode}
 					onPrivacyModeChange={setPrivacyMode}
 					textareaRef={textareaRef}
+					quota={quota}
+					maxMessageChars={limits.maxMessageChars}
+					limitLocked={limitLocked}
+					limitNoticeText={limitNoticeText}
+					limitNoticeTone={limitNoticeTone}
 				/>
 			</div>
 		</div>
@@ -373,6 +522,10 @@ function ChatSession({
 }
 
 export function ExecutiveChatView({
+	workspaceId,
+	initialQuota,
+	limits,
+	onQuotaUpdate,
 	enabledPlugins,
 	enabledOperationalCount,
 	tasks,
@@ -383,25 +536,55 @@ export function ExecutiveChatView({
 	onUndoAudit,
 	onResolveConflict,
 }: ExecutiveChatViewProps) {
-	const { setSurface } = useShell();
-	const [threads, setThreads] = useState<ChatThreadMeta[]>(() => loadThreads());
-	const [activeThreadId, setActiveThreadId] = useState<string>(() => loadActiveThreadId(threads));
+	const { setSurface, pushToast } = useShell();
+	const [threads, setThreads] = useState<ChatThreadMeta[]>(() => loadThreads(workspaceId));
+	const [activeThreadId, setActiveThreadId] = useState<string>(() =>
+		loadActiveThreadId(workspaceId, threads),
+	);
+	const [quota, setQuota] = useState<WorkspaceQuota | undefined>(initialQuota);
 
-	const updateThreads = useCallback((next: ChatThreadMeta[]) => {
-		setThreads(next);
-		saveThreads(next);
-	}, []);
-
-	const selectThread = useCallback((id: string) => {
-		setActiveThreadId(id);
-		try {
-			window.localStorage.setItem(ACTIVE_THREAD_KEY, id);
-		} catch {
-			// ignore storage errors
+	useEffect(() => {
+		if (initialQuota) {
+			setQuota(initialQuota);
 		}
-	}, []);
+	}, [initialQuota]);
+
+	const handleQuotaChange = useCallback(
+		(nextQuota: WorkspaceQuota) => {
+			setQuota(nextQuota);
+			onQuotaUpdate?.(nextQuota);
+		},
+		[onQuotaUpdate],
+	);
+
+	const updateThreads = useCallback(
+		(next: ChatThreadMeta[]) => {
+			setThreads(next);
+			saveThreads(workspaceId, next);
+		},
+		[workspaceId],
+	);
+
+	const selectThread = useCallback(
+		(id: string) => {
+			setActiveThreadId(id);
+			try {
+				window.localStorage.setItem(activeThreadStorageKey(workspaceId), id);
+			} catch {
+				// ignore storage errors
+			}
+		},
+		[workspaceId],
+	);
 
 	const handleCreateThread = useCallback(() => {
+		if (threads.length >= limits.maxThreads) {
+			pushToast({
+				message: m.chat_thread_limit_reached({ limit: limits.maxThreads }),
+				tone: "warn",
+			});
+			return;
+		}
 		const id = createThreadId();
 		const next: ChatThreadMeta[] = [
 			{ id, title: m.chat_thread_default_title(), updatedAt: Date.now() },
@@ -409,7 +592,7 @@ export function ExecutiveChatView({
 		];
 		updateThreads(next);
 		selectThread(id);
-	}, [threads, updateThreads, selectThread]);
+	}, [threads, limits.maxThreads, pushToast, updateThreads, selectThread]);
 
 	const handleDeleteThread = useCallback(
 		(id: string) => {
@@ -435,11 +618,11 @@ export function ExecutiveChatView({
 							? { ...t, updatedAt: Date.now() }
 							: t,
 				);
-				saveThreads(next);
+				saveThreads(workspaceId, next);
 				return next;
 			});
 		},
-		[activeThreadId],
+		[workspaceId, activeThreadId],
 	);
 
 	const isStandalone = enabledOperationalCount === 0;
@@ -480,9 +663,13 @@ export function ExecutiveChatView({
 			/>
 
 			<ChatSession
-				key={activeThreadId}
+				key={`${workspaceId}--${activeThreadId}`}
+				workspaceId={workspaceId}
 				threadId={activeThreadId}
 				isStandalone={isStandalone}
+				quota={quota}
+				limits={limits}
+				onQuotaChange={handleQuotaChange}
 				enabledPlugins={enabledPlugins}
 				tasks={tasks}
 				users={users}

@@ -1,16 +1,31 @@
 import { WarningCircle } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { PluginId } from "../shared/constants";
+import {
+	MAX_ATTACHMENTS_PER_TURN,
+	MAX_CHAT_MESSAGE_CHARS,
+	MAX_DOC_CHUNKS,
+	MAX_KB_TEXT_PDF_BYTES,
+	MAX_WORKSPACE_KB_DOCS,
+	MAX_WORKSPACE_KB_MEMORIES,
+	MAX_WORKSPACE_TASKS,
+	MAX_WORKSPACE_THREADS,
+	MAX_WORKSPACE_USERS,
+	type PluginId,
+	WORKSPACE_TTL_HOURS,
+} from "../shared/constants";
 import type {
 	KbDocument,
 	KbMemory,
 	KbMemoryKind,
 	PluginSummary,
 	RemoveUserMode,
+	SessionInfo,
 	TaskStatus,
 	TaskWithDerived,
 	User,
 	WorkloadResponse,
+	WorkspaceLimits,
+	WorkspaceQuota,
 } from "../shared/types";
 import { AppShell } from "./components/shell/AppShell";
 import { Button, EmptyState } from "./components/ui";
@@ -23,6 +38,7 @@ import { statusLabel, TaskEditorDialog } from "./features/workspace/TaskEditorDi
 import { WorkspaceCompactPane } from "./features/workspace/WorkspaceCompactPane";
 import { WorkspaceHubView } from "./features/workspace/WorkspaceHubView";
 import {
+	ApiError,
 	type CreateTaskPayload,
 	type CreateUserPayload,
 	createKbMemory,
@@ -34,10 +50,12 @@ import {
 	fetchKbDocuments,
 	fetchKbMemories,
 	fetchPlugins,
+	fetchSession,
 	fetchTasks,
 	fetchUsers,
 	fetchWorkload,
 	removeUser,
+	resetSession,
 	resolveKbConflict,
 	togglePlugin,
 	undoAuditAction,
@@ -51,12 +69,73 @@ import * as m from "./paraglide/messages.js";
 import { useLocale } from "./providers/LocaleProvider";
 import { useShell } from "./providers/ShellProvider";
 
+const DEFAULT_LIMITS: WorkspaceLimits = {
+	ttlHours: WORKSPACE_TTL_HOURS,
+	maxKbDocs: MAX_WORKSPACE_KB_DOCS,
+	maxDocChunks: MAX_DOC_CHUNKS,
+	maxKbFileBytes: MAX_KB_TEXT_PDF_BYTES,
+	maxKbMemories: MAX_WORKSPACE_KB_MEMORIES,
+	maxTasks: MAX_WORKSPACE_TASKS,
+	maxUsers: MAX_WORKSPACE_USERS,
+	maxThreads: MAX_WORKSPACE_THREADS,
+	maxMessageChars: MAX_CHAT_MESSAGE_CHARS,
+	maxAttachmentsPerTurn: MAX_ATTACHMENTS_PER_TURN,
+};
+
+function readStoredThreadIds(workspaceId: string): string[] {
+	try {
+		const raw = window.localStorage.getItem(`executive-chat-threads-v2:${workspaceId}`);
+		if (!raw) return [];
+		const parsed = JSON.parse(raw) as Array<{ id?: unknown }>;
+		if (!Array.isArray(parsed)) return [];
+		return parsed
+			.map((t) => (t && typeof t.id === "string" ? t.id : ""))
+			.filter((id) => id.length > 0 && id !== "default-thread")
+			.slice(0, MAX_WORKSPACE_THREADS);
+	} catch {
+		return [];
+	}
+}
+
+function clearStoredThreads(workspaceId: string): void {
+	try {
+		window.localStorage.removeItem(`executive-chat-threads-v2:${workspaceId}`);
+		window.localStorage.removeItem(`executive-chat-active-thread-v2:${workspaceId}`);
+	} catch {
+		// ignore storage errors
+	}
+}
+
+function mapApiErrorMessage(err: unknown, fallback: string, limits: WorkspaceLimits): string {
+	if (err instanceof ApiError) {
+		switch (err.code) {
+			case "RATE_LIMITED":
+				return m.error_rate_limited({ seconds: err.retryAfterSec ?? 10 });
+			case "DAILY_UPLOAD_QUOTA_EXCEEDED":
+				return m.kb_upload_daily_limit();
+			case "WORKSPACE_DOC_LIMIT_REACHED":
+				return m.kb_doc_limit_reached({ limit: limits.maxKbDocs });
+			case "WORKSPACE_MEMORY_LIMIT_REACHED":
+				return m.kb_mem_limit_reached({ limit: limits.maxKbMemories });
+			case "WORKSPACE_TASK_LIMIT_REACHED":
+				return m.workspace_task_limit_reached({ limit: limits.maxTasks });
+			case "WORKSPACE_USER_LIMIT_REACHED":
+				return m.workspace_user_limit_reached({ limit: limits.maxUsers });
+			case "DEMO_CAPACITY_REACHED":
+				return m.error_demo_capacity();
+		}
+	}
+	return fallback;
+}
+
 export function App() {
 	// Subscribe to LocaleProvider version so every surface re-renders on zero-reload TR/EN switch
 	useLocale();
 	const { surface, setSurface, sidePane, openSidePane, pushToast, dismissToast, toasts } =
 		useShell();
 
+	const [session, setSession] = useState<SessionInfo | null>(null);
+	const [resettingSession, setResettingSession] = useState(false);
 	const [plugins, setPlugins] = useState<PluginSummary[]>([]);
 	const [tasks, setTasks] = useState<TaskWithDerived[]>([]);
 	const [users, setUsers] = useState<User[]>([]);
@@ -71,6 +150,21 @@ export function App() {
 
 	const [paneEditTask, setPaneEditTask] = useState<TaskWithDerived | null>(null);
 	const [paneEditMember, setPaneEditMember] = useState<User | null>(null);
+
+	const limits = session?.limits ?? DEFAULT_LIMITS;
+
+	const refreshSession = useCallback(async () => {
+		try {
+			const nextSession = await fetchSession();
+			setSession(nextSession);
+		} catch {
+			// silent quota refresh — keep existing UI state intact
+		}
+	}, []);
+
+	const handleQuotaUpdate = useCallback((quota: WorkspaceQuota) => {
+		setSession((prev) => (prev ? { ...prev, quota } : prev));
+	}, []);
 
 	const refreshWorkspace = useCallback(async () => {
 		const [nextUsers, nextTasks, nextWorkload] = await Promise.all([
@@ -92,15 +186,48 @@ export function App() {
 	const refreshAll = useCallback(async () => {
 		setLoadError(false);
 		try {
+			// Bootstrap signed session cookie BEFORE parallel API calls to avoid first-visit race
+			const nextSession = await fetchSession();
+			setSession(nextSession);
 			const [nextPlugins] = await Promise.all([fetchPlugins(), refreshWorkspace(), refreshKb()]);
 			setPlugins(nextPlugins);
-		} catch {
+		} catch (err) {
 			setLoadError(true);
-			pushToast({ message: m.common_error_generic(), tone: "danger" });
+			pushToast({
+				message: mapApiErrorMessage(err, m.common_error_generic(), DEFAULT_LIMITS),
+				tone: "danger",
+			});
 		} finally {
 			setLoading(false);
 		}
 	}, [refreshWorkspace, refreshKb, pushToast]);
+
+	const handleResetSession = useCallback(async () => {
+		if (resettingSession) return;
+		const oldWsId = session?.workspaceId;
+		const threadIds = oldWsId ? readStoredThreadIds(oldWsId) : undefined;
+		setResettingSession(true);
+		try {
+			const fresh = await resetSession(threadIds);
+			if (oldWsId) {
+				clearStoredThreads(oldWsId);
+			}
+			setActiveIngests([]);
+			setPaneEditTask(null);
+			setPaneEditMember(null);
+			setSession(fresh);
+			const [nextPlugins] = await Promise.all([fetchPlugins(), refreshWorkspace(), refreshKb()]);
+			setPlugins(nextPlugins);
+			pushToast({ message: m.session_reset_done_toast(), tone: "safe" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.session_reset_failed_toast(), limits),
+				tone: "danger",
+			});
+		} finally {
+			setResettingSession(false);
+		}
+	}, [resettingSession, session?.workspaceId, refreshWorkspace, refreshKb, pushToast, limits]);
 
 	useEffect(() => {
 		void refreshAll();
@@ -120,8 +247,11 @@ export function App() {
 		try {
 			const updated = await togglePlugin(id, enabled);
 			setPlugins((prev) => prev.map((p) => (p.id === id ? updated : p)));
-		} catch {
-			pushToast({ message: m.marketplace_update_failed(), tone: "danger" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.marketplace_update_failed(), limits),
+				tone: "danger",
+			});
 		}
 	};
 
@@ -157,8 +287,11 @@ export function App() {
 				undoAuditId: res.auditId,
 				undoScope: "workspace",
 			});
-		} catch {
-			pushToast({ message: m.common_error_generic(), tone: "danger" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.common_error_generic(), limits),
+				tone: "danger",
+			});
 		}
 	};
 
@@ -172,8 +305,11 @@ export function App() {
 				undoAuditId: res.auditId,
 				undoScope: "workspace",
 			});
-		} catch {
-			pushToast({ message: m.common_error_generic(), tone: "danger" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.common_error_generic(), limits),
+				tone: "danger",
+			});
 		}
 	};
 
@@ -187,8 +323,11 @@ export function App() {
 				undoAuditId: res.auditId,
 				undoScope: "workspace",
 			});
-		} catch {
-			pushToast({ message: m.common_error_generic(), tone: "danger" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.common_error_generic(), limits),
+				tone: "danger",
+			});
 		}
 	};
 
@@ -239,14 +378,17 @@ export function App() {
 				...prev,
 			]);
 		}
-		await refreshKb();
+		await Promise.all([refreshKb(), refreshSession()]);
 	};
 
 	const handleIngestComplete = async (workflowId: string) => {
 		try {
 			await refreshKb();
-		} catch {
-			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.kb_error_generic(), limits),
+				tone: "danger",
+			});
 		} finally {
 			window.setTimeout(() => {
 				setActiveIngests((prev) => prev.filter((item) => item.workflowId !== workflowId));
@@ -264,8 +406,11 @@ export function App() {
 				undoAuditId: res.auditId,
 				undoScope: "kb",
 			});
-		} catch {
-			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.kb_error_generic(), limits),
+				tone: "danger",
+			});
 		}
 	};
 
@@ -284,8 +429,11 @@ export function App() {
 				pushToast({ message: m.kb_mem_saved_toast(), tone: "safe" });
 			}
 			return true;
-		} catch {
-			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.kb_error_generic(), limits),
+				tone: "danger",
+			});
 			return false;
 		}
 	};
@@ -298,8 +446,11 @@ export function App() {
 			await updateKbMemory(id, payload);
 			await refreshKb();
 			pushToast({ message: m.kb_mem_updated_toast(), tone: "safe" });
-		} catch {
-			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.kb_error_generic(), limits),
+				tone: "danger",
+			});
 		}
 	};
 
@@ -311,8 +462,11 @@ export function App() {
 			await resolveKbConflict(id, resolution);
 			await refreshKb();
 			pushToast({ message: m.kb_conflict_resolved_toast(), tone: "safe" });
-		} catch {
-			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.kb_error_generic(), limits),
+				tone: "danger",
+			});
 		}
 	};
 
@@ -326,8 +480,11 @@ export function App() {
 				undoAuditId: res.auditId,
 				undoScope: "kb",
 			});
-		} catch {
-			pushToast({ message: m.kb_error_generic(), tone: "danger" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.kb_error_generic(), limits),
+				tone: "danger",
+			});
 		}
 	};
 
@@ -343,8 +500,11 @@ export function App() {
 			}
 			dismissToast(toastId);
 			pushToast({ message: m.common_undone(), tone: "safe" });
-		} catch {
-			pushToast({ message: m.common_undo_failed(), tone: "danger" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.common_undo_failed(), limits),
+				tone: "danger",
+			});
 		}
 	};
 
@@ -418,6 +578,8 @@ export function App() {
 					documents={kbDocuments}
 					memories={kbMemories}
 					activeIngests={activeIngests}
+					maxDocs={limits.maxKbDocs}
+					maxMemories={limits.maxKbMemories}
 					onUploadDocument={handleUploadKbDocument}
 					onIngestComplete={(wfId) => void handleIngestComplete(wfId)}
 					onDeleteDocument={handleDeleteKbDocument}
@@ -427,8 +589,23 @@ export function App() {
 				/>
 			);
 		}
+		if (!session) {
+			return (
+				<div
+					className="flex h-full items-center justify-center p-6 text-[13.5px]"
+					style={{ color: "var(--ink-muted)" }}
+				>
+					{m.common_loading()}
+				</div>
+			);
+		}
 		return (
 			<ExecutiveChatView
+				key={session.workspaceId}
+				workspaceId={session.workspaceId}
+				initialQuota={session.quota}
+				limits={limits}
+				onQuotaUpdate={handleQuotaUpdate}
 				enabledPlugins={enabledPlugins}
 				enabledOperationalCount={readyOperationalCount}
 				tasks={tasks}
@@ -436,7 +613,7 @@ export function App() {
 				memories={kbMemories}
 				documents={kbDocuments}
 				onRefreshData={async () => {
-					await Promise.all([refreshWorkspace(), refreshKb()]);
+					await Promise.all([refreshWorkspace(), refreshKb(), refreshSession()]);
 				}}
 				onUndoAudit={async (auditId, scope) => {
 					try {
@@ -449,8 +626,11 @@ export function App() {
 						}
 						pushToast({ message: m.common_undone(), tone: "safe" });
 						return true;
-					} catch {
-						pushToast({ message: m.common_undo_failed(), tone: "danger" });
+					} catch (err) {
+						pushToast({
+							message: mapApiErrorMessage(err, m.common_undo_failed(), limits),
+							tone: "danger",
+						});
 						return false;
 					}
 				}}
@@ -460,8 +640,11 @@ export function App() {
 						await refreshKb();
 						pushToast({ message: m.kb_conflict_resolved_toast(), tone: "safe" });
 						return true;
-					} catch {
-						pushToast({ message: m.kb_error_generic(), tone: "danger" });
+					} catch (err) {
+						pushToast({
+							message: mapApiErrorMessage(err, m.kb_error_generic(), limits),
+							tone: "danger",
+						});
 						return false;
 					}
 				}}
@@ -473,6 +656,8 @@ export function App() {
 		<>
 			<AppShell
 				enabledPlugins={enabledPlugins}
+				sessionTtlHours={limits.ttlHours}
+				onResetSession={handleResetSession}
 				sidePaneTitle={sidePaneTitle}
 				onSidePaneExpandFull={() => setSurface(isKbPane ? "knowledge" : "workspace")}
 				onUndoToast={(auditId, toastId) => void handleUndo(auditId, toastId)}

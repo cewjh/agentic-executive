@@ -1,4 +1,5 @@
 import {
+	ArrowCounterClockwise,
 	BookOpen,
 	ChatTeardropText,
 	Command,
@@ -11,14 +12,18 @@ import {
 	Sun,
 	X,
 } from "@phosphor-icons/react";
-import type { PluginId } from "../../../shared/constants";
+import { useState } from "react";
+import { type PluginId, WORKSPACE_TTL_HOURS } from "../../../shared/constants";
 import * as m from "../../paraglide/messages.js";
 import { useLocale } from "../../providers/LocaleProvider";
 import { type AppSurface, useShell } from "../../providers/ShellProvider";
 import { type ThemePreference, useTheme } from "../../providers/ThemeProvider";
+import { AlertDialog, Button } from "../ui";
 
 export interface LeftRailProps {
 	enabledPlugins: ReadonlySet<PluginId>;
+	sessionTtlHours?: number;
+	onResetSession?: () => Promise<void>;
 }
 
 interface NavEntry {
@@ -35,7 +40,7 @@ const NAV_ENTRIES: readonly NavEntry[] = [
 	{ id: "marketplace", label: () => m.nav_marketplace(), icon: Storefront },
 ];
 
-export function LeftRail({ enabledPlugins }: LeftRailProps) {
+export function LeftRail({ enabledPlugins, sessionTtlHours, onResetSession }: LeftRailProps) {
 	const {
 		surface,
 		setSurface,
@@ -47,6 +52,22 @@ export function LeftRail({ enabledPlugins }: LeftRailProps) {
 	} = useShell();
 	const { locale, setAppLocale } = useLocale();
 	const { preference, setPreference } = useTheme();
+	const [resetDialogOpen, setResetDialogOpen] = useState(false);
+	const [resetting, setResetting] = useState(false);
+
+	const ttlHours = sessionTtlHours ?? WORKSPACE_TTL_HOURS;
+
+	const handleConfirmReset = async () => {
+		if (!onResetSession || resetting) return;
+		setResetting(true);
+		try {
+			await onResetSession();
+			setResetDialogOpen(false);
+			setMobileDrawerOpen(false);
+		} finally {
+			setResetting(false);
+		}
+	};
 
 	const handleSelectSurface = (next: AppSurface) => {
 		setSurface(next);
@@ -189,11 +210,56 @@ export function LeftRail({ enabledPlugins }: LeftRailProps) {
 				</div>
 			</nav>
 
-			{/* Footer Controls: Locale + Theme */}
+			{/* Footer Controls: Demo Session + Locale + Theme */}
 			<div
 				className={`flex shrink-0 flex-col gap-2 border-t p-2.5 ${compact ? "items-center" : ""}`}
 				style={{ borderColor: "var(--border-hairline)" }}
 			>
+				{onResetSession &&
+					(compact ? (
+						<button
+							type="button"
+							aria-label={m.session_reset_button()}
+							title={`${m.session_demo_badge({ hours: ttlHours })} — ${m.session_reset_button()}`}
+							onClick={() => setResetDialogOpen(true)}
+							className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[6px] border transition-[background-color,color] duration-150 hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]"
+							style={{
+								backgroundColor: "var(--bg-surface)",
+								borderColor: "var(--border-hairline)",
+								color: "var(--ink-secondary)",
+							}}
+						>
+							<ArrowCounterClockwise size={14} weight="regular" aria-hidden="true" />
+						</button>
+					) : (
+						<div
+							className="flex items-center justify-between gap-2 border-b pb-2"
+							style={{ borderColor: "var(--border-hairline)" }}
+						>
+							<span
+								className="truncate text-[12px] tabular-nums"
+								style={{ color: "var(--ink-muted)" }}
+								title={m.session_demo_tooltip({ hours: ttlHours })}
+							>
+								{m.session_demo_badge({ hours: ttlHours })}
+							</span>
+							<button
+								type="button"
+								aria-label={m.session_reset_button()}
+								title={m.session_reset_button()}
+								onClick={() => setResetDialogOpen(true)}
+								className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border transition-[background-color,color] duration-150 hover:bg-[var(--bg-surface-hover)] hover:text-[var(--ink-primary)]"
+								style={{
+									backgroundColor: "var(--bg-surface)",
+									borderColor: "var(--border-hairline)",
+									color: "var(--ink-secondary)",
+								}}
+							>
+								<ArrowCounterClockwise size={13} weight="regular" aria-hidden="true" />
+							</button>
+						</div>
+					))}
+
 				{/* Language Switch */}
 				{compact ? (
 					<button
@@ -376,6 +442,41 @@ export function LeftRail({ enabledPlugins }: LeftRailProps) {
 					/>
 				</div>
 			)}
+
+			<AlertDialog
+				open={resetDialogOpen}
+				onClose={() => {
+					if (!resetting) setResetDialogOpen(false);
+				}}
+				title={m.session_reset_dialog_title()}
+				closeLabel={m.common_close()}
+				tone="warn"
+			>
+				<div className="flex flex-col gap-4">
+					<p className="text-[13.5px] leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
+						{m.session_reset_dialog_body()}
+					</p>
+					<div className="flex items-center justify-end gap-2">
+						<Button
+							variant="secondary"
+							size="sm"
+							disabled={resetting}
+							onClick={() => setResetDialogOpen(false)}
+						>
+							{m.common_cancel()}
+						</Button>
+						<Button
+							variant="danger"
+							size="sm"
+							disabled={resetting}
+							onClick={() => void handleConfirmReset()}
+						>
+							<ArrowCounterClockwise size={14} weight="regular" aria-hidden="true" />
+							{m.session_reset_confirm()}
+						</Button>
+					</div>
+				</div>
+			</AlertDialog>
 		</>
 	);
 }

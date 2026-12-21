@@ -9,6 +9,8 @@ import { SplitSidePane } from "./SplitSidePane";
 
 export interface AppShellProps {
 	enabledPlugins: ReadonlySet<PluginId>;
+	sessionTtlHours?: number;
+	onResetSession?: () => Promise<void>;
 	sidePaneTitle: string;
 	sidePaneContent: ReactNode;
 	onSidePaneExpandFull: () => void;
@@ -18,6 +20,8 @@ export interface AppShellProps {
 
 export function AppShell({
 	enabledPlugins,
+	sessionTtlHours,
+	onResetSession,
 	sidePaneTitle,
 	sidePaneContent,
 	onSidePaneExpandFull,
@@ -31,7 +35,11 @@ export function AppShell({
 			className="flex h-full w-full overflow-hidden"
 			style={{ backgroundColor: "var(--bg-canvas)", color: "var(--ink-primary)" }}
 		>
-			<LeftRail enabledPlugins={enabledPlugins} />
+			<LeftRail
+				enabledPlugins={enabledPlugins}
+				sessionTtlHours={sessionTtlHours}
+				onResetSession={onResetSession}
+			/>
 			<main className="min-w-0 flex-1 overflow-y-auto">{children}</main>
 			<SplitSidePane title={sidePaneTitle} onExpandFull={onSidePaneExpandFull}>
 				{sidePaneContent}

@@ -1,4 +1,5 @@
 import { DownloadSimple, FileText, Trash } from "@phosphor-icons/react";
+import { MAX_WORKSPACE_KB_DOCS } from "../../../shared/constants";
 import { formatDate } from "../../../shared/i18n/format";
 import type { KbDocument } from "../../../shared/types";
 import { Badge, EmptyState } from "../../components/ui";
@@ -10,6 +11,7 @@ import { UploadDropzone } from "./UploadDropzone";
 export interface DocumentsTabProps {
 	documents: readonly KbDocument[];
 	activeIngests: ReadonlyArray<{ workflowId: string; filename: string }>;
+	maxDocs?: number;
 	onUpload: (file: File) => Promise<void>;
 	onIngestComplete: (workflowId: string) => void;
 	onInspect: (documentId: string) => void;
@@ -34,16 +36,20 @@ function statusBadge(status: KbDocument["status"]) {
 export function DocumentsTab({
 	documents,
 	activeIngests,
+	maxDocs = MAX_WORKSPACE_KB_DOCS,
 	onUpload,
 	onIngestComplete,
 	onInspect,
 	onDelete,
 }: DocumentsTabProps) {
 	const { locale } = useLocale();
+	const activeDocCount = documents.filter(
+		(doc) => doc.status === "active" || doc.status === "indexing",
+	).length;
 
 	return (
 		<div className="flex flex-col gap-4">
-			<UploadDropzone onUpload={onUpload} />
+			<UploadDropzone docCount={activeDocCount} maxDocs={maxDocs} onUpload={onUpload} />
 
 			{activeIngests.map((job) => (
 				<IngestProgressCard
