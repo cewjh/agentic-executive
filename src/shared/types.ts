@@ -248,8 +248,48 @@ export interface HitlApprovalPayload {
 	preview?: unknown;
 }
 
+export interface WorkspaceQuota {
+	day: string; // YYYY-MM-DD (UTC)
+	chatTurnsUsed: number;
+	chatTurnsLimit: number;
+	kbUploadsUsed: number;
+	kbUploadsLimit: number;
+	resetAt: string; // ISO UTC midnight of next day
+}
+
+export interface WorkspaceLimits {
+	ttlHours: number;
+	maxKbDocs: number;
+	maxDocChunks: number;
+	maxKbFileBytes: number;
+	maxKbMemories: number;
+	maxTasks: number;
+	maxUsers: number;
+	maxThreads: number;
+	maxMessageChars: number;
+	maxAttachmentsPerTurn: number;
+}
+
+export interface SessionInfo {
+	workspaceId: string;
+	createdAt: string;
+	expiresAt: string;
+	quota: WorkspaceQuota;
+	limits: WorkspaceLimits;
+	isNew?: boolean;
+}
+
+export interface ChatLimitNotice {
+	code: "RATE_LIMITED" | "DAILY_CHAT_QUOTA_EXCEEDED" | "DEMO_CAPACITY_REACHED" | "MESSAGE_TOO_LONG";
+	retryAfterSec?: number;
+	resetAt?: string;
+	used?: number;
+	limit?: number;
+}
+
 export interface ExecutiveAgentState {
 	locale: Locale;
 	replyLanguageMode: ReplyLanguageMode;
 	privacyMode: PrivacyMode;
+	quota?: WorkspaceQuota;
 }

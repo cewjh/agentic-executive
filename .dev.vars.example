@@ -1,6 +1,8 @@
 # Local Wrangler secrets (copy to .dev.vars — never commit real keys)
 ENVIRONMENT=local
 AI_GATEWAY_ID=agentic-executive-gw
+# Optional locally (dev fallback used), REQUIRED in production (`wrangler secret put SESSION_SECRET`)
+SESSION_SECRET=
 # Optional when using Cloudflare AI Gateway BYOK/Unified Billing
 GEMINI_API_KEY=
 # Optional — Web Research degrades gracefully if absent

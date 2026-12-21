@@ -73,5 +73,40 @@
 			"binding": "KB_MEMORIES_INDEX",
 			"index_name": "kb-memories"
 		}
-	]
+	],
+	"ratelimits": [
+		{
+			"name": "RL_API",
+			"namespace_id": "1001",
+			"simple": { "limit": 60, "period": 60 }
+		},
+		{
+			"name": "RL_SESSION",
+			"namespace_id": "1002",
+			"simple": { "limit": 5, "period": 60 }
+		},
+		{
+			"name": "RL_CHAT_WS",
+			"namespace_id": "1003",
+			"simple": { "limit": 2, "period": 10 }
+		},
+		{
+			"name": "RL_CHAT_IP",
+			"namespace_id": "1004",
+			"simple": { "limit": 12, "period": 60 }
+		},
+		{
+			"name": "RL_UPLOAD_WS",
+			"namespace_id": "1005",
+			"simple": { "limit": 2, "period": 60 }
+		},
+		{
+			"name": "RL_UPLOAD_IP",
+			"namespace_id": "1006",
+			"simple": { "limit": 4, "period": 60 }
+		}
+	],
+	"triggers": {
+		"crons": ["0 */6 * * *"]
+	}
 }

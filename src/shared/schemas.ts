@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { PLUGIN_IDS, SUPPORTED_LOCALES } from "./constants";
+import {
+	MAX_ATTACHMENTS_PER_TURN,
+	MAX_WORKSPACE_THREADS,
+	PLUGIN_IDS,
+	SUPPORTED_LOCALES,
+} from "./constants";
 
 export const PluginIdSchema = z.enum(PLUGIN_IDS);
 export const LocaleSchema = z.enum(SUPPORTED_LOCALES);
@@ -248,6 +253,44 @@ export const ResolveConflictInputSchema = z.object({
 export const ReplyLanguageModeSchema = z.enum(["auto", "always_tr", "always_en"]);
 export const PrivacyModeSchema = z.enum(["standard", "zdr"]);
 
+export const WorkspaceQuotaSchema = z.object({
+	day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+	chatTurnsUsed: z.number().int().nonnegative(),
+	chatTurnsLimit: z.number().int().positive(),
+	kbUploadsUsed: z.number().int().nonnegative(),
+	kbUploadsLimit: z.number().int().positive(),
+	resetAt: z.string(),
+});
+
+export const WorkspaceLimitsSchema = z.object({
+	ttlHours: z.number().int().positive(),
+	maxKbDocs: z.number().int().positive(),
+	maxDocChunks: z.number().int().positive(),
+	maxKbFileBytes: z.number().int().positive(),
+	maxKbMemories: z.number().int().positive(),
+	maxTasks: z.number().int().positive(),
+	maxUsers: z.number().int().positive(),
+	maxThreads: z.number().int().positive(),
+	maxMessageChars: z.number().int().positive(),
+	maxAttachmentsPerTurn: z.number().int().positive(),
+});
+
+export const SessionInfoSchema = z.object({
+	workspaceId: z.string().regex(/^ws[0-9a-f]{24}$/),
+	createdAt: z.string(),
+	expiresAt: z.string(),
+	quota: WorkspaceQuotaSchema,
+	limits: WorkspaceLimitsSchema,
+	isNew: z.boolean().optional(),
+});
+
+export const ResetSessionInputSchema = z.object({
+	threadIds: z
+		.array(z.string().regex(/^[a-zA-Z0-9_-]{1,48}$/))
+		.max(MAX_WORKSPACE_THREADS)
+		.optional(),
+});
+
 export const ChatBodyOptionsSchema = z.object({
 	locale: LocaleSchema.optional(),
 	replyLanguageMode: ReplyLanguageModeSchema.optional(),
@@ -262,6 +305,6 @@ export const ChatBodyOptionsSchema = z.object({
 				sizeBytes: z.number().int().nonnegative(),
 			}),
 		)
-		.max(10)
+		.max(MAX_ATTACHMENTS_PER_TURN)
 		.optional(),
 });

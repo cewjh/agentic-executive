@@ -13,7 +13,22 @@ export const FAST_TEXT_MODEL = "@cf/zai-org/glm-4.7-flash";
 
 export const DEFAULT_WEEKLY_CAPACITY_HOURS = 40;
 export const DEFAULT_TASK_ESTIMATED_HOURS = 4;
-export const MAX_AGENT_STEPS = 50;
+export const MAX_AGENT_STEPS = 12;
+
+export const DEFAULT_WORKSPACE_ID = "legacy";
+export const WORKSPACE_TTL_HOURS = 96;
+export const WORKSPACE_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+export const MAX_DAILY_CHAT_TURNS = 50;
+export const MAX_DAILY_KB_UPLOADS = 5;
+export const MAX_WORKSPACE_KB_DOCS = 5;
+export const MAX_DOC_CHUNKS = 30;
+export const MAX_WORKSPACE_KB_MEMORIES = 25;
+export const MAX_WORKSPACE_TASKS = 50;
+export const MAX_WORKSPACE_USERS = 15;
+export const MAX_WORKSPACE_THREADS = 5;
+export const MAX_CHAT_MESSAGE_CHARS = 4000;
+export const MAX_ATTACHMENTS_PER_TURN = 3;
+export const GLOBAL_MAX_ACTIVE_VECTORS = 5500;
 
 export const SUPPORTED_KB_TEXT_EXTENSIONS = [".md", ".txt"] as const;
 export const SUPPORTED_KB_RICH_EXTENSIONS = [
@@ -33,5 +48,5 @@ export const SUPPORTED_KB_RICH_EXTENSIONS = [
 ] as const;
 export const UNSUPPORTED_KB_EXTENSIONS = [".pptx", ".ppt"] as const;
 
-export const MAX_KB_TEXT_PDF_BYTES = 10 * 1024 * 1024;
+export const MAX_KB_TEXT_PDF_BYTES = 4 * 1024 * 1024;
 export const MAX_KB_RICH_BYTES = 4 * 1024 * 1024;
