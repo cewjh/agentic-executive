@@ -7,10 +7,10 @@
 
 Production-oriented, multimodal **agentic executive assistant** deployed as a **single Cloudflare Worker**. Built around a durable 50-step `AIChatAgent` Durable Object runtime, deterministic 4-tier server-side HITL approval gates, prompt-cache-safe dynamic Agentic RAG with zero-zombie dual-index Vectorize hydration and 4-step memory reconciliation, schema-enforced read-only `render_ui` GenUI, and Workers-native Langfuse JS v6 OpenTelemetry observability.
 
-> **Try Live (zero account required):** Open [agentic-executive.cewjh-i.workers.dev](https://agentic-executive.cewjh-i.workers.dev) — explore pre-populated Workspace Hub data (currently 42 tasks / 6 members; the live demo DB is shared and mutable, while `scripts/seed.sql` seeds an overloaded `115%` critical-capacity scenario for local runs), instant zero-reload **`EN` / `TR`** localization (`361/361` Paraglide keys), **`Nordic Slate Light` / `Obsidian Command Dark`** OKLCH themes, the **`Standard` / `ZDR`** privacy routing toggle, and the in-app **Marketplace** (disabling operational plugins transitions cleanly into **Standalone Mode**).
+> **Try Live (zero account required):** Open [agentic-executive.cewjh-i.workers.dev](https://agentic-executive.cewjh-i.workers.dev) — every visitor receives an isolated, freshly seeded anonymous **`96h` demo workspace** (signed `__Host-ae_ws` cookie, `12` tasks / `4` members with `Deniz Kaya` overloaded at `115%` and `2` overdue P0s, `50/day` chat & `5/day` upload quotas), instant zero-reload **`EN` / `TR`** localization (`385/385` Paraglide keys), **`Nordic Slate Light` / `Obsidian Command Dark`** OKLCH themes, the **`Standard` / `ZDR`** privacy routing toggle, and the in-app **Marketplace** (disabling operational plugins transitions cleanly into **Standalone Mode**).
 
 <p align="center">
-  <img src="./docs/assets/agent-chat-genui-hero.png" alt="Agentic Executive live Nordic Slate Light chat rendering a grounded 3-step executive dashboard via render_ui with 4 KPI tiles, horizontal workload BarChart, and task status DonutChart" width="100%" />
+  <img src="./docs/assets/agent-chat-genui-hero.png" alt="Agentic Executive live Nordic Slate Light chat answering a natural executive prompt in 6 steps with an inline dashboard showing 3 KPI tiles (2 overdue P0s, 124h total load, 9 active tasks), workload BarChart (Deniz 115%, Selin 78%, Elif 63%, Mert 55%), and task status DonutChart" width="100%" />
 </p>
 
 ---
@@ -79,7 +79,7 @@ Approval policy is enforced deterministically in server code via AI SDK v7 `tool
 | **Tier 3 — Irreversible / Cascading** | `user-approval` | `workspace_manage_member` (`action: "remove"`), `kb_delete_item` (`itemType: "document"`) | Blocks on `DestructiveImpactCard` backed by server-side dry-run blast-radius counts (`getUserDeletePreview` / `chunk_count`). |
 
 <p align="center">
-  <img src="./docs/assets/agent-hitl-guardrail.png" alt="Obsidian Command Dark Tier 3 HITL blocking card requiring explicit user confirmation before removing Deniz Kaya and reassigning open tasks to Maya Lin" width="100%" />
+  <img src="./docs/assets/agent-hitl-guardrail.png" alt="Obsidian Command Dark Tier 3 HITL blocking card after dry-run impact preview (3 active tasks, 2 overdue P0s ENG-42 and ENG-47) requiring explicit user confirmation before removing Deniz Kaya and reassigning open tasks to Elif Demir" width="100%" />
 </p>
 
 ### 4. Agentic RAG, Prompt-Cache-Safe Manifest & 4-Step Memory Reconciliation
@@ -106,7 +106,7 @@ Approval policy is enforced deterministically in server code via AI SDK v7 `tool
 | Property | Behavior | Implementation |
 | :--- | :--- | :--- |
 | **HITL Enforcement** | Server-side `toolApproval` state machine (`Tier 0–3`), dry-run blast radius for Tier 3, fail-closed default for unknown tools. | [`hitl-policy.ts`](./src/worker/agent/hitl-policy.ts) |
-| **Retrieval Consistency** | Separate `kb-docs` / `kb-memories` indexes, no metadata hard-filters, `topK + 5` over-fetch, D1 `status = 'active'` hydration. | [`retrieval.ts`](./src/worker/kb/retrieval.ts), [`embeddings.ts`](./src/worker/kb/embeddings.ts) |
+| **Retrieval Consistency** | Separate `kb-docs` / `kb-memories` indexes, no semantic hard-filters (`workspace_id` tenant scoping only), `topK + 5` over-fetch, D1 `status = 'active'` hydration. | [`retrieval.ts`](./src/worker/kb/retrieval.ts), [`embeddings.ts`](./src/worker/kb/embeddings.ts) |
 | **Prompt Injection Defense** | Dynamic KB manifest wrapped in `<knowledge_hub_inventory untrusted="true">` with control-char & `<` / `>` neutralization. | [`manifest.ts`](./src/worker/kb/manifest.ts), [`prompts.ts`](./src/worker/agent/prompts.ts) |
 | **Memory Conflict Safety** | 4-step pipeline; invalid targets or reconciler failures always fall back to `CONFLICT` HITL (never silent overwrite). | [`conflicts.ts`](./src/worker/kb/conflicts.ts) |
 | **Attachment & Token Hygiene** | Canonical MIME derivation, `nosniff`, strict `sessionId` prefix ownership, `4 MiB` per-turn hydration, prior-turn base64 stripping. | [`chat-attachments.ts`](./src/worker/routes/chat-attachments.ts), [`history-hygiene.ts`](./src/worker/agent/history-hygiene.ts) |
@@ -121,8 +121,8 @@ Approval policy is enforced deterministically in server code via AI SDK v7 `tool
 <table>
   <tr>
     <td align="center" valign="top" width="50%">
-      <img src="./docs/assets/workspace-hub-workload.png" alt="Obsidian Command Dark Workspace Hub Team & Workload view showing 6 members with deterministic capacity bars matching the hero GenUI chart" width="100%" />
-      <br /><sub><b>Workspace Hub (Obsidian Command Dark)</b> — Deterministic workload math (`Mert 30%`, `Deniz 20%`, `Elif 15%`, `Alex 13%`, `Selin 10%`, `Maya 0%`), matching the hero `render_ui` chart verbatim.</sub>
+      <img src="./docs/assets/workspace-hub-workload.png" alt="Obsidian Command Dark Workspace Hub Team & Workload view showing 4 members with Deniz Kaya critically overloaded at 115% (2 overdue P0s) matching the hero dashboard" width="100%" />
+      <br /><sub><b>Workspace Hub (Obsidian Command Dark)</b> — Deterministic workload math (`Deniz 115%` critically overloaded with `2` overdue P0s, `Selin 78%`, `Elif 63%`, `Mert 55%`), matching the hero dashboard verbatim.</sub>
     </td>
     <td align="center" valign="top" width="50%">
       <img src="./docs/assets/knowledge-hub-rag.png" alt="Nordic Slate Light Knowledge Hub showing hybrid semantic + FTS5 search, Documents and Memories tabs, and explicit file format limits" width="100%" />
@@ -152,7 +152,7 @@ Approval policy is enforced deterministically in server code via AI SDK v7 `tool
 | Gate / Suite | Command | Verified Baseline | Regression Floor / Notes |
 | :--- | :--- | :--- | :--- |
 | **Golden & Paired Security Evals** | `npm run eval:experiment` | **`30/30` PASS** (`agentic-executive-golden-v1`) | `deterministic`: `1.00` (floor `>= 0.95`, `16` cases) · `zero_zombie`: `1.00` (floor `1.00`, `2` cases) · `paired_security`: `1.00` (floor `>= 0.90`, `12` cases). Optional thin Gemini Faithfulness judge (`target >= 0.80`) + Langfuse v6 `client.experiment.run()` with `RegressionError` gating. |
-| **Unit + Worker/DO Integration** | `npm run verify:fast` | **`20/20` files · `85/85` tests PASS** | `60` unit + `25` Cloudflare Worker/DO tests (`Vitest 5.1.2` + `@cloudflare/vitest-plugin`), Biome `2.6.11` (`134` files, `0` errors/warnings), 3 strict `tsc` projects (`client`, `worker`, `test`). |
+| **Unit + Worker/DO Integration** | `npm run verify:fast` | **`24/24` files · `116/116` tests PASS** | `76` unit (`18` files) + `40` Cloudflare Worker/DO tests (`6` files, incl. `isolation-and-limits.worker.test.ts` `15/15`; `Vitest ^5.1.2` + `@cloudflare/vitest-plugin`), Biome `2.6.11` (`143` files, `0` errors/warnings), 3 strict `tsc` projects (`client`, `worker`, `test`). |
 | **Live Browser E2E & WCAG AA** | `npm run test:e2e` | **`6/6` PASS** *(live `workers.dev`, Plan 007 baseline)* | Covers Light/Dark `axe-core` WCAG 2.1 AA (`0` critical/serious violations), zero-reload `TR ↔ EN` state preservation, Marketplace Standalone Mode toggle, Workspace CRUD, KB tabs/search, and Chat controls (`0` console/page/HTTP `>=400` errors). |
 
 - **Workers-native Langfuse v6 OTel ([`langfuse.ts`](./src/worker/observability/langfuse.ts)):** Uses `BasicTracerProvider` + `LangfuseSpanProcessor({ exportMode: "immediate", mediaUploadEnabled: false })` + an uncompressed `fetch()` OTLP/JSON exporter (`x-langfuse-ingestion-version: 4`), cached per isolate and flushed via `ctx.waitUntil(forceFlush())`. Wraps the turn tracer directly (`wrapTracerWithAttributes`) so `sessionId`, `tags`, and `metadata` stamp onto every span without `NoopContextManager` loss. Zero-overhead no-op when keys are absent or `privacyMode === "zdr"`.
@@ -169,7 +169,7 @@ npm run eval:experiment   # Offline $0 deterministic + zero-zombie + paired secu
 | :--- | :--- |
 | **Frontend** | React `19`, Vite `8`, TypeScript `5.9` (strict), Tailwind CSS `v4`, `@json-render/react@0.24.0`, `streamdown@^2.8.3`, `@phosphor-icons/react`, `geist@1.10.0` (`latin` + `latin-ext`), `@inlang/paraglide-js@^3.5.1` |
 | **Agent Runtime & AI** | Vercel AI SDK `v7` (`ai@^7.1.15`, `@ai-sdk/google@^4`, `@ai-sdk/react@^4`), Cloudflare Agents SDK (`agents@0.37.1`, `@cloudflare/ai-chat@0.13.0`), Zod `v4` (`zod@^4.6.7`), `gemini-3.5-flash-lite`, `@cf/google/gemma-4-26b-a4b-it`, `@cf/google/embeddinggemma-2` (`768d`) |
-| **Edge Platform & Data** | Cloudflare Workers (`compatibility_date: 2026-12-18`, `nodejs_compat`), Static Assets, Hono `4`, Durable Objects (SQLite), Cloudflare Workflows (`env.AI.toMarkdown()`), AI Gateway, D1 + FTS5 (`3` migrations, `10` tables), R2, Vectorize `v2` (`kb-docs`, `kb-memories`) |
+| **Edge Platform & Data** | Cloudflare Workers (`compatibility_date: 2026-12-18`, `nodejs_compat`), Static Assets, Hono `4`, Durable Objects (SQLite), Cloudflare Workflows (`env.AI.toMarkdown()`), AI Gateway, D1 + FTS5 (`4` migrations, `workspace_id` isolation), R2 (`96h` lifecycle), Vectorize `v2` (`kb-docs`, `kb-memories` + `workspace_id` metadata indexes) |
 | **Observability & QA** | Langfuse JS `v6` (`6.2.0` `@langfuse/{otel,tracing,vercel-ai-sdk,client}`), `langfuse-lite` (local zero-Docker), `@opentelemetry/sdk-trace-base`, Biome `2.6.11`, Vitest `^5.1.2` + `@cloudflare/vitest-plugin@^1.13.0`, Playwright `^1.66.1` + `@axe-core/playwright` |
 
 ---
@@ -178,7 +178,7 @@ npm run eval:experiment   # Offline $0 deterministic + zero-zombie + paired secu
 
 | Tier | Trigger | Scope |
 | :--- | :--- | :--- |
-| **Tier 1: Local / Pre-Commit** | Every commit (`.githooks/pre-commit`, `.githooks/commit-msg`) | `npm run verify:fast` (`paraglide-js compile`, 3-project `tsc --noEmit`, Biome lint/format + `noRestrictedImports`, `20` Vitest suites) and Conventional Commits check. |
+| **Tier 1: Local / Pre-Commit** | Every commit (`.githooks/pre-commit`, `.githooks/commit-msg`) | `npm run verify:fast` (`paraglide-js compile`, 3-project `tsc --noEmit`, Biome lint/format + `noRestrictedImports`, `24` Vitest suites) and Conventional Commits check. |
 | **Tier 2: PR & Push CI** | PRs & pushes ([`ci.yml`](./.github/workflows/ci.yml)); path-filtered PRs & `workflow_dispatch` ([`evals.yml`](./.github/workflows/evals.yml)) | Full `verify:fast` + production `vite build`; `Golden Evals` runs `npm run eval:experiment` on `agent/**`, `kb/**`, `plugins/**`, `shared/{workload,constants}.ts`, and `evals/**` changes. |
 | **Tier 3: Automated CD** | Push to `main` / manual dispatch ([`ci.yml`](./.github/workflows/ci.yml)) | Concurrency-serialized expand-contract remote D1 migrations (`npx wrangler d1 migrations apply DB --remote`) → `npm run build` → `cloudflare/wrangler-action@v4` deploy. |
 
@@ -210,10 +210,10 @@ agentic-executive/
 │   │   └── workspace/        # D1 Workspace service, atomic counters & blast-radius dry-run previews
 │   ├── plugins/              # Typed ExecutivePlugin contract & D1-backed registry (workspace-hub, knowledge-hub, web-research)
 │   └── shared/               # Pure TS types, Zod v4 schemas, json-render catalog, workload/overdue math, Intl helpers
-├── migrations/               # Expand-contract D1 SQL migrations (0001..0003; 10 tables incl. 2 FTS5 virtual tables)
+├── migrations/               # Expand-contract D1 SQL migrations (0001..0004 incl. workspace_id isolation & FTS5 v2)
 ├── evals/                    # Pure-TS Langfuse golden dataset (30 cases) & run.ts experiment runner
-├── tests/                    # unit/ + colocated src/**/*.test.ts (15 unit files total), worker/ (5 files), e2e/ (1 spec, 6 tests)
-├── messages/                 # Paraglide JS v3 TR/EN catalogs (361 keys each)
+├── tests/                    # unit/ + colocated src/**/*.test.ts (18 unit files total), worker/ (6 files), e2e/ (1 spec)
+├── messages/                 # Paraglide JS v3 TR/EN catalogs (385 keys each)
 ├── docs/                     # ARCHITECTURE, INVARIANTS, DESIGN, NOW, assets/, and archived zero-history plans
 ├── .agents/skills/           # 5 progressive-disclosure agent skills
 ├── .github/workflows/        # ci.yml (verify + auto-CD) and evals.yml (path-filtered golden evals)
@@ -228,7 +228,7 @@ agentic-executive/
 
 - **Unpaid Gemini Free Tier privacy boundary:** Permitted only for demo/non-confidential data outside EEA/UK/CH. Enable the in-app **`ZDR` toggle** (routes strictly to Workers AI `@cf/google/gemma-4-26b-a4b-it` and suppresses external Langfuse export) or upgrade to paid Tier 1 for confidential/EEA workloads. Note that async ingestion summarization and memory reconciliation do not yet forward per-request `privacyMode` end-to-end (tracked as a follow-up hardening item in Plan `008`).
 - **`.pptx` / `.ppt` conversion gap:** Cloudflare `env.AI.toMarkdown()` does not support PowerPoint files; Knowledge Hub uploads reject them cleanly with clear guidance, while chat attachments keep them stored in R2 without inline extraction.
-- **Single-tenant v1 demo stack:** No end-user authentication or per-tenant Vectorize namespaces yet (`namespace` is reserved for future isolation). One production Cloudflare stack is used in v1; a dedicated `staging` environment is deferred post-v1.
+- **Anonymous workspace isolation vs. full user auth:** Every browser visitor gets an isolated `96h` demo workspace (signed `__Host-ae_ws` cookie, D1 `workspace_id` scoping, Vectorize `workspace_id` metadata indexes, R2 prefix scoping, and multi-layer rate limits / daily quotas with automated TTL/LRU reaper). Full user authentication, RBAC, and a dedicated `staging` environment are deferred post-v1.
 - **Optional external search & post-v1 evals:** Web Research degrades gracefully to `"API key required"` when `WEB_SEARCH_API_KEY` is unset; Langfuse managed online evaluators and `Promptfoo redteam` are deferred post-v1.
 
 ---
@@ -256,7 +256,7 @@ npm run langfuse:local          # Starts langfuse-lite SQLite emulator on http:/
 ### Verification Commands
 
 ```sh
-npm run verify:fast             # Paraglide compile, 3x tsc --noEmit, Biome lint/format, 20 Vitest suites (85 tests)
+npm run verify:fast             # Paraglide compile, 3x tsc --noEmit, Biome lint/format, 24 Vitest suites (116 tests)
 npm run eval:experiment         # 30-case golden & paired security eval suite
 npm run test:e2e                # Playwright + axe-core WCAG AA E2E suite (set E2E_BASE_URL for live target)
 npm run build                   # Production client + Worker bundle
