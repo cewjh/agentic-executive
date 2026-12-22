@@ -3,6 +3,10 @@ import type { UIMessage } from "ai";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import {
+	aggregateTier3Impact,
+	type PendingApprovalItem,
+} from "../../src/client/features/chat/cards/BulkApprovalBar";
 import { MessageList } from "../../src/client/features/chat/MessageList";
 import { LocaleProvider } from "../../src/client/providers/LocaleProvider";
 import { compileRenderUiSpec } from "../../src/shared/genui-catalog";
@@ -371,5 +375,327 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 
 		const doneHtml = renderMessages([doneMsg]);
 		expect(doneHtml).toContain("Created 2 task(s)");
+	});
+
+	it("computes aggregateTier3Impact accurately for zero-impact and high-impact batches", () => {
+		const zeroImpact: PendingApprovalItem[] = [
+			{
+				approvalId: "ap-1",
+				toolCallId: "tc-1",
+				toolName: "workspace_manage_member",
+				tier: 3,
+				payload: {
+					tier: 3,
+					code: "hitl_remove_member_impact",
+					params: { activeTaskCount: 0, overdueP0Count: 0, mode: "archive_only" },
+					preview: { activeTaskCount: 0, totalEstimatedHours: 0, overdueP0Tasks: [] },
+				},
+				rawInput: { action: "remove", userId: "u-1", mode: "archive_only" },
+			},
+			{
+				approvalId: "ap-2",
+				toolCallId: "tc-2",
+				toolName: "workspace_manage_member",
+				tier: 3,
+				payload: {
+					tier: 3,
+					code: "hitl_remove_member_impact",
+					params: { activeTaskCount: 0, overdueP0Count: 0, mode: "archive_only" },
+					preview: { activeTaskCount: 0, totalEstimatedHours: 0, overdueP0Tasks: [] },
+				},
+				rawInput: { action: "remove", userId: "u-2", mode: "archive_only" },
+			},
+		];
+		expect(aggregateTier3Impact(zeroImpact)).toEqual({
+			count: 2,
+			totalActiveTasks: 0,
+			totalEstimatedHours: 0,
+			totalOverdueP0: 0,
+			totalDocChunks: 0,
+			hasIrreversible: false,
+			requiresExplicitCheck: false,
+		});
+
+		const highImpact: PendingApprovalItem[] = [
+			{
+				approvalId: "ap-3",
+				toolCallId: "tc-3",
+				toolName: "workspace_manage_member",
+				tier: 3,
+				payload: {
+					tier: 3,
+					code: "hitl_remove_member_impact",
+					params: { activeTaskCount: 3, overdueP0Count: 1, mode: "hard_delete" },
+					preview: {
+						activeTaskCount: 3,
+						totalEstimatedHours: 24,
+						overdueP0Tasks: [{ id: "t-eng-42" }],
+					},
+				},
+				rawInput: { action: "remove", userId: "u-deniz", mode: "hard_delete" },
+			},
+			{
+				approvalId: "ap-4",
+				toolCallId: "tc-4",
+				toolName: "kb_delete_item",
+				tier: 3,
+				payload: {
+					tier: 3,
+					code: "hitl_delete_doc_impact",
+					params: { documentId: "doc-1", title: "SLA", chunkCount: 12 },
+					preview: { documentId: "doc-1", title: "SLA", chunkCount: 12 },
+				},
+				rawInput: { itemType: "document", id: "doc-1" },
+			},
+		];
+		expect(aggregateTier3Impact(highImpact)).toEqual({
+			count: 2,
+			totalActiveTasks: 3,
+			totalEstimatedHours: 24,
+			totalOverdueP0: 1,
+			totalDocChunks: 12,
+			hasIrreversible: true,
+			requiresExplicitCheck: true,
+		});
+	});
+
+	it("renders BulkApprovalBar only when >= 2 pending approvals exist in the same tier group", () => {
+		const singleTier2 = {
+			id: "m-single-t2",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_bulk_update_tasks",
+					toolCallId: "c1",
+					state: "approval-requested",
+					input: { taskIds: ["t-eng-42"], status: "todo" },
+					approval: {
+						id: "ap-1",
+						reason: JSON.stringify({
+							tier: 2,
+							code: "hitl_bulk_update_plan",
+							params: { count: 1 },
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+		expect(renderMessages([singleTier2])).not.toContain("Approve all");
+
+		const twoTier2 = {
+			id: "m-two-t2",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_bulk_update_tasks",
+					toolCallId: "c1",
+					state: "approval-requested",
+					input: { taskIds: ["t-eng-42"], status: "todo" },
+					approval: {
+						id: "ap-1",
+						reason: JSON.stringify({
+							tier: 2,
+							code: "hitl_bulk_update_plan",
+							params: { count: 1 },
+						}),
+					},
+				},
+				{
+					type: "tool-workspace_bulk_update_tasks",
+					toolCallId: "c2",
+					state: "approval-requested",
+					input: { taskIds: ["t-eng-47"], status: "done" },
+					approval: {
+						id: "ap-2",
+						reason: JSON.stringify({
+							tier: 2,
+							code: "hitl_bulk_update_plan",
+							params: { count: 1 },
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+		const twoTier2Html = renderMessages([twoTier2]);
+		expect(twoTier2Html).toContain("2 pending plan approvals");
+		expect(twoTier2Html).toContain("Approve all (2)");
+		expect(twoTier2Html).toContain("Decline all");
+		expect(twoTier2Html).not.toContain("high-impact approvals pending");
+
+		const highImpactTier3 = {
+			id: "m-two-t3-high",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_manage_member",
+					toolCallId: "r1",
+					state: "approval-requested",
+					input: { action: "remove", userId: "u-deniz", mode: "hard_delete" },
+					approval: {
+						id: "ap-r1",
+						reason: JSON.stringify({
+							tier: 3,
+							code: "hitl_remove_member_impact",
+							params: { activeTaskCount: 2, overdueP0Count: 1, mode: "hard_delete" },
+							preview: {
+								activeTaskCount: 2,
+								totalEstimatedHours: 16,
+								overdueP0Tasks: [{ id: "t1" }],
+							},
+						}),
+					},
+				},
+				{
+					type: "tool-kb_delete_item",
+					toolCallId: "d1",
+					state: "approval-requested",
+					input: { itemType: "document", id: "doc-1" },
+					approval: {
+						id: "ap-d1",
+						reason: JSON.stringify({
+							tier: 3,
+							code: "hitl_delete_doc_impact",
+							params: { documentId: "doc-1", title: "SLA", chunkCount: 8 },
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+		const t3HighHtml = renderMessages([highImpactTier3]);
+		expect(t3HighHtml).toContain("2 high-impact approvals pending");
+		expect(t3HighHtml).toContain('type="checkbox"');
+		expect(t3HighHtml).toContain("I reviewed the combined impact of all 2 high-impact actions");
+		expect(t3HighHtml).toContain("Includes irreversible action");
+		expect(t3HighHtml).toContain("Confirm all (2)");
+
+		const zeroImpactTier3 = {
+			id: "m-two-t3-zero",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_manage_member",
+					toolCallId: "rz1",
+					state: "approval-requested",
+					input: { action: "remove", userId: "u-1", mode: "archive_only" },
+					approval: {
+						id: "ap-rz1",
+						reason: JSON.stringify({
+							tier: 3,
+							code: "hitl_remove_member_impact",
+							params: { activeTaskCount: 0, overdueP0Count: 0, mode: "archive_only" },
+							preview: { activeTaskCount: 0, totalEstimatedHours: 0, overdueP0Tasks: [] },
+						}),
+					},
+				},
+				{
+					type: "tool-workspace_manage_member",
+					toolCallId: "rz2",
+					state: "approval-requested",
+					input: { action: "remove", userId: "u-2", mode: "archive_only" },
+					approval: {
+						id: "ap-rz2",
+						reason: JSON.stringify({
+							tier: 3,
+							code: "hitl_remove_member_impact",
+							params: { activeTaskCount: 0, overdueP0Count: 0, mode: "archive_only" },
+							preview: { activeTaskCount: 0, totalEstimatedHours: 0, overdueP0Tasks: [] },
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+		const t3ZeroHtml = renderMessages([zeroImpactTier3]);
+		expect(t3ZeroHtml).toContain("No active tasks or overdue P0s affected.");
+		expect(t3ZeroHtml).not.toContain('type="checkbox"');
+	});
+
+	it("renders PlanPreviewCard for workspace_bulk_create_members and heterogeneous workspace_bulk_update_tasks", () => {
+		const memberApprovalMsg = {
+			id: "m-bulk-members",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_bulk_create_members",
+					toolCallId: "call-bm-1",
+					state: "approval-requested",
+					input: {
+						members: [
+							{
+								name: "Claire Moreau",
+								email: "claire@example.com",
+								role: "Backend Engineer",
+								department: "Engineering",
+								weeklyCapacityHours: 40,
+							},
+						],
+					},
+					approval: {
+						id: "ap-bm-1",
+						reason: JSON.stringify({
+							tier: 2,
+							code: "hitl_bulk_create_members_plan",
+							params: { count: 1 },
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+		const memberHtml = renderMessages([memberApprovalMsg]);
+		expect(memberHtml).toContain("Review bulk member creation");
+		expect(memberHtml).toContain("Claire Moreau");
+		expect(memberHtml).toContain("claire@example.com");
+
+		const hetUpdateMsg = {
+			id: "m-het-update",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_bulk_update_tasks",
+					toolCallId: "call-hu-1",
+					state: "approval-requested",
+					input: {
+						updates: [
+							{ taskId: "t-eng-42", status: "in_review" },
+							{ taskId: "t-eng-47", status: "done", priority: "p1" },
+						],
+					},
+					approval: {
+						id: "ap-hu-1",
+						reason: JSON.stringify({
+							tier: 2,
+							code: "hitl_bulk_update_plan",
+							params: { count: 2, heterogeneous: true },
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+		const hetHtml = renderToStaticMarkup(
+			createElement(
+				LocaleProvider,
+				null,
+				createElement(MessageList, {
+					messages: [hetUpdateMsg],
+					isStreaming: false,
+					liveStatus: null,
+					tasks: sampleTasks,
+					users: [],
+					memories: [],
+					documents: [],
+					onApproveTool: noop,
+					onUndoAudit: noopAsync,
+					onResolveConflict: noopAsync,
+					onInspectTask: noop,
+					onInspectMember: noop,
+					onOpenKnowledge: noop,
+					onIngestComplete: noop,
+				}),
+			),
+		);
+		expect(hetHtml).toContain("Apply tailored updates to 2 task(s).");
+		expect(hetHtml).toContain("ENG-42");
+		expect(hetHtml).toContain("ENG-47");
+		expect(hetHtml).toContain("In review");
+		expect(hetHtml).toContain("Done");
 	});
 });

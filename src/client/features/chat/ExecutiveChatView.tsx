@@ -118,7 +118,8 @@ function parseChatLimitNotice(raw: unknown): ChatLimitNotice | null {
 		code !== "DAILY_CHAT_QUOTA_EXCEEDED" &&
 		code !== "DEMO_CAPACITY_REACHED" &&
 		code !== "MESSAGE_TOO_LONG" &&
-		code !== "TOO_MANY_ATTACHMENTS"
+		code !== "TOO_MANY_ATTACHMENTS" &&
+		code !== "TOOL_CALL_FAILED"
 	) {
 		return null;
 	}
@@ -281,6 +282,9 @@ function ChatSession({
 			limit: limitNotice.limit ?? limits.maxAttachmentsPerTurn,
 		});
 		limitNoticeTone = "warn";
+	} else if (limitNotice?.code === "TOOL_CALL_FAILED") {
+		limitNoticeText = m.chat_limit_tool_call_failed();
+		limitNoticeTone = "warn";
 	}
 
 	const handleAddFiles = useCallback(
@@ -358,7 +362,11 @@ function ChatSession({
 
 			clearError();
 			setLimitNotice((cur) =>
-				cur?.code === "MESSAGE_TOO_LONG" || cur?.code === "TOO_MANY_ATTACHMENTS" ? null : cur,
+				cur?.code === "MESSAGE_TOO_LONG" ||
+				cur?.code === "TOO_MANY_ATTACHMENTS" ||
+				cur?.code === "TOOL_CALL_FAILED"
+					? null
+					: cur,
 			);
 			onUserMessageTitle(trimmed || readyRefs[0]?.filename || m.chat_thread_default_title());
 			void sendMessage({ text: composed });
@@ -389,6 +397,18 @@ function ChatSession({
 				id: approvalId,
 				approved,
 			});
+		},
+		[addToolApprovalResponse],
+	);
+
+	const handleApproveToolsBatch = useCallback(
+		(approvalIds: readonly string[], approved: boolean) => {
+			for (const id of new Set(approvalIds)) {
+				void addToolApprovalResponse({
+					id,
+					approved,
+				});
+			}
 		},
 		[addToolApprovalResponse],
 	);
@@ -472,6 +492,7 @@ function ChatSession({
 						memories={memories}
 						documents={documents}
 						onApproveTool={handleApproveTool}
+						onApproveToolsBatch={handleApproveToolsBatch}
 						onUndoAudit={onUndoAudit}
 						onResolveConflict={onResolveConflict}
 						onInspectTask={(taskId) => openSidePane({ kind: "task", taskId })}
@@ -496,7 +517,11 @@ function ChatSession({
 					onChange={(next) => {
 						setInput(next);
 						setLimitNotice((cur) =>
-							cur?.code === "MESSAGE_TOO_LONG" || cur?.code === "TOO_MANY_ATTACHMENTS" ? null : cur,
+							cur?.code === "MESSAGE_TOO_LONG" ||
+							cur?.code === "TOO_MANY_ATTACHMENTS" ||
+							cur?.code === "TOOL_CALL_FAILED"
+								? null
+								: cur,
 						);
 					}}
 					onSend={() => dispatchText(input, true)}

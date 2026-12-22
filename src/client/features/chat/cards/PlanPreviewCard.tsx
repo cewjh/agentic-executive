@@ -65,7 +65,53 @@ export function PlanPreviewCard({
 	const isBulkReassign = toolName === "workspace_bulk_reassign";
 	const isBulkUpdate = toolName === "workspace_bulk_update_tasks";
 	const isBulkCreate = toolName === "workspace_bulk_create_tasks";
+	const isBulkCreateMembers = toolName === "workspace_bulk_create_members";
 	const isBulk = isBulkReassign || isBulkUpdate;
+
+	const rawHeterogeneousUpdates =
+		isBulkUpdate && Array.isArray(rawInput.updates) ? rawInput.updates : [];
+	const updateTaskCounts = new Map<string, number>();
+	const updateEntries = rawHeterogeneousUpdates
+		.filter(
+			(item): item is Record<string, unknown> =>
+				Boolean(item) && typeof item === "object" && typeof item.taskId === "string",
+		)
+		.map((item) => {
+			const taskId = item.taskId as string;
+			const occurrence = (updateTaskCounts.get(taskId) ?? 0) + 1;
+			updateTaskCounts.set(taskId, occurrence);
+			return {
+				rowKey: `${taskId}#${occurrence}`,
+				taskId,
+				status: typeof item.status === "string" ? item.status : undefined,
+				priority: typeof item.priority === "string" ? item.priority : undefined,
+				hasAssignee: "assigneeId" in item && item.assigneeId !== undefined,
+				assigneeId: typeof item.assigneeId === "string" ? item.assigneeId : null,
+			};
+		});
+	const isHeterogeneousUpdate = isBulkUpdate && updateEntries.length > 0;
+
+	const rawCreateMembers =
+		isBulkCreateMembers && Array.isArray(rawInput.members) ? rawInput.members : [];
+	const emailCounts = new Map<string, number>();
+	const memberItems = rawCreateMembers
+		.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+		.map((item) => {
+			const name = typeof item.name === "string" ? item.name : "—";
+			const email = typeof item.email === "string" ? item.email : "";
+			const keyBase = email || name;
+			const occurrence = (emailCounts.get(keyBase) ?? 0) + 1;
+			emailCounts.set(keyBase, occurrence);
+			return {
+				rowKey: `${keyBase}#${occurrence}`,
+				name,
+				email,
+				role: typeof item.role === "string" ? item.role : "",
+				department: typeof item.department === "string" ? item.department : "",
+				weeklyCapacityHours:
+					typeof item.weeklyCapacityHours === "number" ? item.weeklyCapacityHours : 40,
+			};
+		});
 
 	const rawCreateTasks = isBulkCreate && Array.isArray(rawInput.tasks) ? rawInput.tasks : [];
 	const titleCounts = new Map<string, number>();
@@ -142,32 +188,75 @@ export function PlanPreviewCard({
 						style={{ color: "var(--status-warn)", flexShrink: 0 }}
 					/>
 					<h4 className="text-[14px] font-medium" style={{ color: "var(--ink-primary)" }}>
-						{isBulkCreate
-							? m.chat_hitl_bulk_create_title()
-							: isBulkUpdate
-								? m.chat_hitl_bulk_update_title()
-								: isBulkReassign
-									? m.chat_hitl_bulk_title()
-									: m.chat_hitl_unknown_title()}
+						{isBulkCreateMembers
+							? m.chat_hitl_bulk_create_members_title()
+							: isBulkCreate
+								? m.chat_hitl_bulk_create_title()
+								: isBulkUpdate
+									? m.chat_hitl_bulk_update_title()
+									: isBulkReassign
+										? m.chat_hitl_bulk_title()
+										: m.chat_hitl_unknown_title()}
 					</h4>
 				</div>
 				<Badge tone="warn">{m.chat_hitl_tier2_badge()}</Badge>
 			</div>
 
 			<p className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
-				{isBulkCreate
-					? m.chat_hitl_bulk_create_summary({ count: createItems.length })
-					: isBulkUpdate
-						? m.chat_hitl_bulk_update_summary({
-								count: taskIds.length,
-								changes: changesSummary || "—",
-							})
-						: isBulkReassign
-							? m.chat_hitl_bulk_summary({ count: taskIds.length, target: targetLabel })
-							: m.chat_hitl_unknown_summary({
-									tool: String(payload?.params?.toolName ?? toolName),
-								})}
+				{isBulkCreateMembers
+					? m.chat_hitl_bulk_create_members_summary({ count: memberItems.length })
+					: isBulkCreate
+						? m.chat_hitl_bulk_create_summary({ count: createItems.length })
+						: isHeterogeneousUpdate
+							? m.chat_hitl_bulk_update_heterogeneous_summary({ count: updateEntries.length })
+							: isBulkUpdate
+								? m.chat_hitl_bulk_update_summary({
+										count: taskIds.length,
+										changes: changesSummary || "—",
+									})
+								: isBulkReassign
+									? m.chat_hitl_bulk_summary({ count: taskIds.length, target: targetLabel })
+									: m.chat_hitl_unknown_summary({
+											tool: String(payload?.params?.toolName ?? toolName),
+										})}
 			</p>
+
+			{isBulkCreateMembers && memberItems.length > 0 && (
+				<ul
+					className="flex flex-col gap-1 rounded-[8px] border p-2.5 text-[12.5px]"
+					style={{
+						backgroundColor: "var(--bg-canvas)",
+						borderColor: "var(--border-hairline)",
+					}}
+				>
+					{memberItems.map((member) => {
+						const metaParts = [
+							member.role,
+							member.department,
+							`${member.weeklyCapacityHours}h`,
+						].filter(Boolean);
+						return (
+							<li key={member.rowKey} className="flex flex-wrap items-center justify-between gap-2">
+								<span className="flex min-w-0 flex-wrap items-center gap-1.5">
+									<span className="truncate font-medium" style={{ color: "var(--ink-primary)" }}>
+										{member.name}
+									</span>
+									{member.email && (
+										<span className="font-mono text-[12px]" style={{ color: "var(--ink-muted)" }}>
+											{member.email}
+										</span>
+									)}
+								</span>
+								{metaParts.length > 0 && (
+									<span className="shrink-0 text-[12px]" style={{ color: "var(--ink-muted)" }}>
+										{metaParts.join(" · ")}
+									</span>
+								)}
+							</li>
+						);
+					})}
+				</ul>
+			)}
 
 			{isBulkCreate && createItems.length > 0 && (
 				<ul
@@ -199,7 +288,51 @@ export function PlanPreviewCard({
 				</ul>
 			)}
 
-			{isBulk && taskIds.length > 0 && (
+			{isHeterogeneousUpdate && (
+				<ul
+					className="flex flex-col gap-1 rounded-[8px] border p-2.5 text-[12.5px]"
+					style={{
+						backgroundColor: "var(--bg-canvas)",
+						borderColor: "var(--border-hairline)",
+					}}
+				>
+					{updateEntries.map((entry) => {
+						const t = tasks.find((item) => item.id === entry.taskId);
+						const rowDiffs: string[] = [];
+						if (entry.status) {
+							const prevStatus = t ? formatStatusLabel(t.status) : "—";
+							rowDiffs.push(`${prevStatus} → ${formatStatusLabel(entry.status)}`);
+						}
+						if (entry.priority) {
+							const prevPrio = t ? formatPriorityLabel(t.priority) : "—";
+							rowDiffs.push(`${prevPrio} → ${formatPriorityLabel(entry.priority)}`);
+						}
+						if (entry.hasAssignee) {
+							const prevOwner = resolveUserLabel(t?.assigneeId ?? null);
+							rowDiffs.push(`${prevOwner} → ${resolveUserLabel(entry.assigneeId)}`);
+						}
+						return (
+							<li key={entry.rowKey} className="flex flex-wrap items-center justify-between gap-2">
+								<span className="flex min-w-0 items-center gap-2">
+									<span className="font-mono text-[12px]" style={{ color: "var(--ink-secondary)" }}>
+										{t ? t.key : entry.taskId}
+									</span>
+									{t && (
+										<span className="truncate" style={{ color: "var(--ink-primary)" }}>
+											{t.title}
+										</span>
+									)}
+								</span>
+								<span className="shrink-0 text-[12px]" style={{ color: "var(--ink-muted)" }}>
+									{rowDiffs.join(" · ")}
+								</span>
+							</li>
+						);
+					})}
+				</ul>
+			)}
+
+			{isBulk && !isHeterogeneousUpdate && taskIds.length > 0 && (
 				<ul
 					className="flex flex-col gap-1 rounded-[8px] border p-2.5 text-[12.5px]"
 					style={{

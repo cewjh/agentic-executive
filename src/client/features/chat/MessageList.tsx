@@ -27,6 +27,7 @@ import type {
 import * as m from "../../paraglide/messages.js";
 import { ActivityTracePill, type TraceItem, traceLabelForTool } from "./ActivityTracePill";
 import { ChatMarkdown } from "./ChatMarkdown";
+import { BulkApprovalBar, type PendingApprovalItem } from "./cards/BulkApprovalBar";
 import { ConflictMemoryCard } from "./cards/ConflictMemoryCard";
 import { DestructiveImpactCard } from "./cards/DestructiveImpactCard";
 import { KnowledgeIngestCard } from "./cards/KnowledgeIngestCard";
@@ -50,6 +51,7 @@ export interface MessageListProps {
 	memories: readonly KbMemory[];
 	documents: readonly KbDocument[];
 	onApproveTool: (approvalId: string, approved: boolean) => void;
+	onApproveToolsBatch?: (approvalIds: readonly string[], approved: boolean) => void;
 	onUndoAudit: (auditId: string, scope: "workspace" | "kb") => Promise<boolean>;
 	onResolveConflict: (
 		id: string,
@@ -141,6 +143,7 @@ interface AssistantMessageRowProps {
 	memories: readonly KbMemory[];
 	documents: readonly KbDocument[];
 	onApproveTool: (approvalId: string, approved: boolean) => void;
+	onApproveToolsBatch?: (approvalIds: readonly string[], approved: boolean) => void;
 	onUndoAudit: (auditId: string, scope: "workspace" | "kb") => Promise<boolean>;
 	onResolveConflict: (
 		id: string,
@@ -161,6 +164,7 @@ function AssistantMessageRow({
 	memories,
 	documents,
 	onApproveTool,
+	onApproveToolsBatch,
 	onUndoAudit,
 	onResolveConflict,
 	onInspectTask,
@@ -178,10 +182,61 @@ function AssistantMessageRow({
 	});
 	const hasVisualBrief = hasSpec || hasRenderUiSpec;
 
+	const pendingTier2: PendingApprovalItem[] = [];
+	const pendingTier3: PendingApprovalItem[] = [];
+	for (const part of msg.parts) {
+		if (!isToolUIPart(part)) continue;
+		if (getToolPartState(part) !== "waiting-approval") continue;
+		const approval = getToolApproval(part);
+		if (!approval) continue;
+		const toolName = getToolOrDynamicToolName(part);
+		const toolCallId = getToolCallId(part);
+		const rawInput = asRecord(getToolInput(part));
+		const approvalReason =
+			part &&
+			typeof part === "object" &&
+			"approval" in part &&
+			part.approval &&
+			typeof part.approval === "object" &&
+			"reason" in part.approval
+				? (part.approval as { reason?: unknown }).reason
+				: undefined;
+		const payload = parseApprovalPayload(approvalReason);
+		const isTier3 =
+			payload?.tier === 3 ||
+			(toolName === "workspace_manage_member" && rawInput.action === "remove") ||
+			(toolName === "kb_delete_item" && rawInput.itemType === "document");
+		const entry: PendingApprovalItem = {
+			approvalId: approval.id,
+			toolCallId,
+			toolName,
+			tier: isTier3 ? 3 : 2,
+			payload,
+			rawInput,
+		};
+		if (isTier3) {
+			pendingTier3.push(entry);
+		} else {
+			pendingTier2.push(entry);
+		}
+	}
+
+	const handleBatchRespond = (approvalIds: readonly string[], approved: boolean) => {
+		if (onApproveToolsBatch) {
+			onApproveToolsBatch(approvalIds, approved);
+			return;
+		}
+		for (const id of new Set(approvalIds)) {
+			onApproveTool(id, approved);
+		}
+	};
+
 	const traceItems: TraceItem[] = [];
 	const bodyBlocks: React.ReactNode[] = [];
 	let textOrdinal = 0;
 	let reasonOrdinal = 0;
+	let renderedTier2Bar = false;
+	let renderedTier3Bar = false;
 
 	for (let partIndex = 0; partIndex < msg.parts.length; partIndex += 1) {
 		const part = msg.parts[partIndex];
@@ -263,6 +318,7 @@ function AssistantMessageRow({
 						(toolName === "workspace_bulk_reassign" ||
 							toolName === "workspace_bulk_update_tasks" ||
 							toolName === "workspace_bulk_create_tasks" ||
+							toolName === "workspace_bulk_create_members" ||
 							(toolName === "workspace_manage_member" && rawInput.action === "remove") ||
 							(toolName === "kb_delete_item" && rawInput.itemType === "document"))))
 			) {
@@ -282,6 +338,18 @@ function AssistantMessageRow({
 									: "done";
 
 				if (isTier3) {
+					if (state === "waiting-approval" && !renderedTier3Bar && pendingTier3.length >= 2) {
+						renderedTier3Bar = true;
+						const tier3Key = pendingTier3.map((it) => it.approvalId).join("|");
+						bodyBlocks.push(
+							<BulkApprovalBar
+								key={`${msg.id}-bulk-bar-t3-${tier3Key}`}
+								tier={3}
+								items={pendingTier3}
+								onRespondAll={handleBatchRespond}
+							/>,
+						);
+					}
 					bodyBlocks.push(
 						<DestructiveImpactCard
 							key={`${msg.id}-hitl-${toolCallId}`}
@@ -294,6 +362,18 @@ function AssistantMessageRow({
 						/>,
 					);
 				} else {
+					if (state === "waiting-approval" && !renderedTier2Bar && pendingTier2.length >= 2) {
+						renderedTier2Bar = true;
+						const tier2Key = pendingTier2.map((it) => it.approvalId).join("|");
+						bodyBlocks.push(
+							<BulkApprovalBar
+								key={`${msg.id}-bulk-bar-t2-${tier2Key}`}
+								tier={2}
+								items={pendingTier2}
+								onRespondAll={handleBatchRespond}
+							/>,
+						);
+					}
 					bodyBlocks.push(
 						<PlanPreviewCard
 							key={`${msg.id}-hitl-${toolCallId}`}
@@ -392,6 +472,14 @@ function AssistantMessageRow({
 					<UndoReceiptBar
 						key={`${msg.id}-bulkc-${toolCallId}`}
 						summary={m.chat_card_bulk_create_done({ count })}
+					/>,
+				);
+			} else if (toolName === "workspace_bulk_create_members") {
+				const count = Number(rawOutput.createdCount ?? 0);
+				bodyBlocks.push(
+					<UndoReceiptBar
+						key={`${msg.id}-bulkcm-${toolCallId}`}
+						summary={m.chat_card_bulk_create_members_done({ count })}
 					/>,
 				);
 			} else if (toolName === "kb_save_memory") {
@@ -504,6 +592,7 @@ export function MessageList({
 	memories,
 	documents,
 	onApproveTool,
+	onApproveToolsBatch,
 	onUndoAudit,
 	onResolveConflict,
 	onInspectTask,
@@ -576,6 +665,7 @@ export function MessageList({
 						memories={memories}
 						documents={documents}
 						onApproveTool={onApproveTool}
+						onApproveToolsBatch={onApproveToolsBatch}
 						onUndoAudit={onUndoAudit}
 						onResolveConflict={onResolveConflict}
 						onInspectTask={onInspectTask}
