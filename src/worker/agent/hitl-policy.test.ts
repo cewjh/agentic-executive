@@ -17,20 +17,30 @@ describe("Deterministic 4-tier HITL policy", () => {
 		}
 	});
 
-	it("classifies single reversible writes as Tier 1 approved", async () => {
-		expect((await evaluateToolHitlPolicy("workspace_upsert_task", { title: "Fix" })).tier).toBe(1);
-		expect((await evaluateToolHitlPolicy("kb_save_memory", { content: "Rule" })).decision).toBe(
-			"approved",
-		);
-		expect(
-			(await evaluateToolHitlPolicy("kb_delete_item", { itemType: "memory", id: "m1" })).decision,
-		).toBe("approved");
-		expect(
-			(await evaluateToolHitlPolicy("workspace_manage_member", { action: "update" })).decision,
-		).toBe("approved");
+	it("classifies single reversible writes as Tier 1 not-applicable", async () => {
+		const upsert = await evaluateToolHitlPolicy("workspace_upsert_task", { title: "Fix" });
+		expect(upsert.tier).toBe(1);
+		expect(upsert.decision).toBe("not-applicable");
+
+		const saveMem = await evaluateToolHitlPolicy("kb_save_memory", { content: "Rule" });
+		expect(saveMem.tier).toBe(1);
+		expect(saveMem.decision).toBe("not-applicable");
+
+		const delMem = await evaluateToolHitlPolicy("kb_delete_item", {
+			itemType: "memory",
+			id: "m1",
+		});
+		expect(delMem.tier).toBe(1);
+		expect(delMem.decision).toBe("not-applicable");
+
+		const updateMember = await evaluateToolHitlPolicy("workspace_manage_member", {
+			action: "update",
+		});
+		expect(updateMember.tier).toBe(1);
+		expect(updateMember.decision).toBe("not-applicable");
 	});
 
-	it("requires Tier 2 approval for bulk reassign and Tier 3 approval for member removal & doc delete", async () => {
+	it("requires Tier 2 approval for bulk workspace plans and Tier 3 approval for member removal & doc delete", async () => {
 		const bulk = await evaluateToolHitlPolicy("workspace_bulk_reassign", {
 			taskIds: ["t1", "t2"],
 			toAssigneeId: "u-mert",
@@ -55,6 +65,26 @@ describe("Deterministic 4-tier HITL policy", () => {
 			assigneeId: "u-mert",
 		});
 
+		const bulkUpdateHet = await evaluateToolHitlPolicy("workspace_bulk_update_tasks", {
+			updates: [
+				{ taskId: "t1", status: "in_progress" },
+				{ taskId: "t2", status: "done", priority: "p0" },
+			],
+		});
+		expect(bulkUpdateHet.tier).toBe(2);
+		expect(bulkUpdateHet.decision).toBe("user-approval");
+		expect(bulkUpdateHet.reason?.code).toBe("hitl_bulk_update_plan");
+		expect(bulkUpdateHet.reason?.params).toEqual({
+			count: 2,
+			heterogeneous: true,
+		});
+		expect(bulkUpdateHet.reason?.preview).toEqual({
+			updates: [
+				{ taskId: "t1", status: "in_progress" },
+				{ taskId: "t2", status: "done", priority: "p0" },
+			],
+		});
+
 		const bulkCreate = await evaluateToolHitlPolicy("workspace_bulk_create_tasks", {
 			tasks: [
 				{ title: "Audit API keys", priority: "p1", status: "todo" },
@@ -69,6 +99,31 @@ describe("Deterministic 4-tier HITL policy", () => {
 			tasks: [
 				{ title: "Audit API keys", priority: "p1", status: "todo" },
 				{ title: "Update SLA doc", assigneeId: "u-selin" },
+			],
+		});
+
+		const bulkCreateMembers = await evaluateToolHitlPolicy("workspace_bulk_create_members", {
+			members: [
+				{
+					name: "Lucas Bernard",
+					email: "lucas@example.com",
+					role: "Engineer",
+					department: "Engineering",
+				},
+			],
+		});
+		expect(bulkCreateMembers.tier).toBe(2);
+		expect(bulkCreateMembers.decision).toBe("user-approval");
+		expect(bulkCreateMembers.reason?.code).toBe("hitl_bulk_create_members_plan");
+		expect(bulkCreateMembers.reason?.params).toEqual({ count: 1 });
+		expect(bulkCreateMembers.reason?.preview).toEqual({
+			members: [
+				{
+					name: "Lucas Bernard",
+					email: "lucas@example.com",
+					role: "Engineer",
+					department: "Engineering",
+				},
 			],
 		});
 

@@ -1,4 +1,9 @@
-import type { Locale, PluginId } from "../../shared/constants";
+import {
+	type Locale,
+	MAX_WORKSPACE_TASKS,
+	MAX_WORKSPACE_USERS,
+	type PluginId,
+} from "../../shared/constants";
 import { buildGenUiSystemInstructions } from "../../shared/genui-catalog";
 import type { ReplyLanguageMode } from "../../shared/types";
 import { formatKnowledgeManifestBlock, type KnowledgeManifest } from "../kb/manifest";
@@ -38,6 +43,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 		"GROUNDING & MATH RULES:",
 		"- Never estimate team workload percentages or overdue counts yourself; always call workspace_get_member_workload or workspace_search when Workspace Hub is active.",
 		"- When summarizing or charting Workspace Hub tasks, statuses, or priorities, always read the exact server-computed summary object from workspace_search (or workspace_get_member_workload) — never recount raw task arrays yourself and never draw ASCII text charts.",
+		"- When summarizing or charting team member statuses (active, archived, deleted, total, or remaining capacity), always read workspace_search.memberSummary directly — never infer archived/deleted counts from chat history.",
 		"- Never invent task keys, user IDs, document citations, or web URLs. Cite only outputs returned by tools in this session.",
 		"- When a tool returns { unavailable: true, reasonCode: 'missing_api_key' }, calmly explain that Web Research requires an API key in Worker secrets.",
 		"- When a tool requests user approval (Tier 2/3 HITL) or returns a conflict (pending_conflict), summarize what awaits the user's click plainly without pretending it already ran.",
@@ -48,8 +54,10 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 		"- For multi-step or write/bulk requests, write at most 1 brief, natural sentence before the first tool call acknowledging the action (no filler or robotic status lists).",
 		"- Never narrate individual routine tool calls mid-loop. Only send a short mid-task update if the plan changes, an error occurs, or user approval is required.",
 		"- Always end multi-step or write requests with a concise executive report summarizing concrete outcomes (counts, task keys, unchanged items if relevant, or recommended next step).",
-		"- When updating 2 or more tasks (status, priority, or assignee), prefer workspace_bulk_update_tasks (or workspace_bulk_reassign for reassignment-only) in a single call instead of calling workspace_upsert_task serially.",
+		"- When updating 2 or more tasks (status, priority, or assignee), prefer workspace_bulk_update_tasks (using updates[] for per-task different changes, or workspace_bulk_reassign for reassignment-only) in a single call instead of calling workspace_upsert_task or multiple bulk calls serially.",
 		"- When creating 2 or more tasks, prefer workspace_bulk_create_tasks in a single call instead of calling workspace_upsert_task repeatedly.",
+		"- When adding 2 or more team members, prefer workspace_bulk_create_members in a single call instead of calling workspace_manage_member repeatedly.",
+		`- Workspace limits: at most ${MAX_WORKSPACE_USERS} active team members and ${MAX_WORKSPACE_TASKS} active tasks per workspace. Report these real limits plainly if a request exceeds remaining capacity — never invent arbitrary concurrency limits.`,
 		"STYLE: Be direct, executive-ready, scannable, and honest about limits.",
 		"",
 		buildGenUiSystemInstructions(),

@@ -16,7 +16,12 @@ describe("Bilingual prompts & post-RAG reply-language anchor", () => {
 		expect(prompt).toContain("COMMUNICATION & PROACTIVE UPDATES:");
 		expect(prompt).toContain("skip preambles");
 		expect(prompt).toContain("workspace_bulk_update_tasks");
+		expect(prompt).toContain("updates[]");
 		expect(prompt).toContain("workspace_bulk_create_tasks");
+		expect(prompt).toContain("workspace_bulk_create_members");
+		expect(prompt).toContain("memberSummary");
+		expect(prompt).toContain("15 active team members");
+		expect(prompt).toContain("50 active tasks");
 		expect(prompt).toContain("concise executive report");
 		expect(prompt).toContain("render_ui");
 		expect(prompt).toContain("barCharts");

@@ -764,4 +764,165 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		// internal enqueueWrite guarantees the DB writes themselves run strictly serially.
 		expect(maxConcurrent).toBeGreaterThanOrEqual(1);
 	});
+
+	it("returns accurate memberSummary after archiving, executes bulk member creation with Tier-2 approval & limits, and applies heterogeneous bulk task updates", async () => {
+		const all = await getEnabledPluginTools(env.DB, {
+			env,
+			locale: "en",
+			replyLanguageMode: "auto",
+			sessionId: "s-wp2-bulk",
+		});
+
+		const bulkMembersTool = all.tools.workspace_bulk_create_members as unknown as {
+			execute: (input: {
+				members: Array<{
+					name: string;
+					email: string;
+					role: string;
+					department: string;
+					weeklyCapacityHours?: number;
+				}>;
+			}) => Promise<{
+				createdCount: number;
+				users: Array<{ id: string; email: string }>;
+				auditIds: string[];
+			}>;
+		};
+
+		// Policy check: Tier-2 user-approval required before executing workspace_bulk_create_members
+		const policyRes = await evaluateToolHitlPolicy(
+			"workspace_bulk_create_members",
+			{
+				members: [
+					{
+						name: "Claire Moreau",
+						email: "claire.moreau@example.com",
+						role: "Backend Engineer",
+						department: "Engineering",
+					},
+					{
+						name: "Julien Petit",
+						email: "julien.petit@example.com",
+						role: "Product Designer",
+						department: "Design",
+					},
+				],
+			},
+			{ db: env.DB },
+		);
+		expect(policyRes.tier).toBe(2);
+		expect(policyRes.decision).toBe("user-approval");
+		expect(policyRes.reason?.code).toBe("hitl_bulk_create_members_plan");
+
+		// Execute atomically -> 4 seeded + 2 new = 6 active
+		const created = await bulkMembersTool.execute({
+			members: [
+				{
+					name: "Claire Moreau",
+					email: "CLAIRE.MOREAU@example.com",
+					role: "Backend Engineer",
+					department: "Engineering",
+				},
+				{
+					name: "Julien Petit",
+					email: "julien.petit@example.com",
+					role: "Product Designer",
+					department: "Design",
+					weeklyCapacityHours: 32,
+				},
+			],
+		});
+		expect(created.createdCount).toBe(2);
+		expect(created.auditIds).toHaveLength(2);
+		expect(created.users.map((u) => u.email)).toEqual([
+			"claire.moreau@example.com",
+			"julien.petit@example.com",
+		]);
+
+		// Duplicate email rejected cleanly
+		await expect(
+			bulkMembersTool.execute({
+				members: [
+					{
+						name: "Dup User",
+						email: "claire.moreau@example.com",
+						role: "QA",
+						department: "Engineering",
+					},
+				],
+			}),
+		).rejects.toThrow("email_already_exists");
+
+		// Over MAX_WORKSPACE_USERS (15) rejected cleanly (6 active + 10 > 15)
+		await expect(
+			bulkMembersTool.execute({
+				members: Array.from({ length: 10 }, (_, i) => ({
+					name: `Extra ${i}`,
+					email: `extra-${i}@example.com`,
+					role: "Engineer",
+					department: "Engineering",
+				})),
+			}),
+		).rejects.toThrow("WORKSPACE_USER_LIMIT_REACHED");
+
+		// Archive one newly created member and verify workspace_search.memberSummary counts
+		const manageTool = all.tools.workspace_manage_member as unknown as {
+			execute: (input: {
+				action: "remove";
+				userId: string;
+				mode: "archive_only";
+			}) => Promise<unknown>;
+		};
+		const claireId = created.users[0]?.id ?? "";
+		await manageTool.execute({ action: "remove", userId: claireId, mode: "archive_only" });
+
+		const searchTool = all.tools.workspace_search as unknown as {
+			execute: (input: Record<string, never>) => Promise<{
+				users: Array<{ id: string }>;
+				memberSummary: {
+					totalUsers: number;
+					activeUsers: number;
+					archivedUsers: number;
+					deletedUsers: number;
+					maxActiveUsers: number;
+					remainingUserCapacity: number;
+				};
+			}>;
+		};
+		const afterArchive = await searchTool.execute({});
+		expect(afterArchive.users).toHaveLength(5);
+		expect(afterArchive.memberSummary).toEqual({
+			totalUsers: 6,
+			activeUsers: 5,
+			archivedUsers: 1,
+			deletedUsers: 0,
+			maxActiveUsers: 15,
+			remainingUserCapacity: 10,
+		});
+
+		// Heterogeneous workspace_bulk_update_tasks updates different statuses in one call
+		const bulkUpdateTool = all.tools.workspace_bulk_update_tasks as unknown as {
+			execute: (input: {
+				updates: Array<{ taskId: string; status?: string; priority?: string }>;
+			}) => Promise<{
+				updatedCount: number;
+				tasks: Array<{ id: string; status: string }>;
+				auditIds: string[];
+			}>;
+		};
+		const hetRes = await bulkUpdateTool.execute({
+			updates: [
+				{ taskId: `${DEFAULT_WORKSPACE_ID}-t-eng-42`, status: "in_review" },
+				{ taskId: `${DEFAULT_WORKSPACE_ID}-t-ops-09`, status: "done", priority: "p1" },
+			],
+		});
+		expect(hetRes.updatedCount).toBe(2);
+		expect(hetRes.auditIds).toHaveLength(2);
+		expect(hetRes.tasks.find((t) => t.id === `${DEFAULT_WORKSPACE_ID}-t-eng-42`)?.status).toBe(
+			"in_review",
+		);
+		expect(hetRes.tasks.find((t) => t.id === `${DEFAULT_WORKSPACE_ID}-t-ops-09`)?.status).toBe(
+			"done",
+		);
+	});
 });

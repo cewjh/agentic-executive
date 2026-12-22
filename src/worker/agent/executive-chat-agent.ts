@@ -1,5 +1,6 @@
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import { pipeJsonRender } from "@json-render/core";
+import { SpanStatusCode } from "@opentelemetry/api";
 import type { Connection, ConnectionContext } from "agents";
 import {
 	convertToModelMessages,
@@ -39,6 +40,18 @@ const EXPIRY_CHECK_THROTTLE_MS = 3_600_000;
 function isUpstreamCapacityError(err: unknown): boolean {
 	const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err ?? "");
 	return /\b429\b|rate[-_\s]?limit|resource_exhausted|quota exceeded|too many requests/i.test(msg);
+}
+
+function recordTelemetryError(
+	telemetry: ReturnType<typeof createWorkerTelemetry>,
+	name: string,
+	message: string,
+	attrs: Record<string, string | number | boolean>,
+): void {
+	const span = telemetry.startSpan(name, attrs);
+	if (!span) return;
+	span.setStatus({ code: SpanStatusCode.ERROR, message: message.slice(0, 300) });
+	span.end();
 }
 
 /**
@@ -372,13 +385,41 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 								}
 								return evaluation.decision;
 							},
+							onStepEnd: (event) => {
+								if (event.finishReason === "error") {
+									const rawReason = String(event.rawFinishReason ?? "unknown");
+									recordTelemetryError(
+										telemetry,
+										"agent.step_finish_error",
+										`Model step finished with error (${rawReason})`,
+										{
+											finishReason: event.finishReason,
+											rawFinishReason: rawReason,
+											stepNumber: event.stepNumber,
+											toolCallCount: event.toolCalls.length,
+										},
+									);
+									emitLimit({ code: "TOOL_CALL_FAILED" });
+									void telemetry.flush(ctx);
+								}
+							},
 							onError: ({ error }) => {
+								const isCapacity = isUpstreamCapacityError(error);
+								const errorMessage =
+									error instanceof Error
+										? `${error.name}: ${error.message}`
+										: String(error ?? "stream_error");
+								recordTelemetryError(telemetry, "agent.stream_error", errorMessage, {
+									capacityError: isCapacity,
+								});
 								void telemetry.flush(ctx);
-								if (isUpstreamCapacityError(error)) {
+								if (isCapacity) {
 									emitLimit({
 										code: "DEMO_CAPACITY_REACHED",
 										resetAt: getNextUtcMidnightIso(),
 									});
+								} else {
+									emitLimit({ code: "TOOL_CALL_FAILED" });
 								}
 							},
 							onFinish: async (event) => {

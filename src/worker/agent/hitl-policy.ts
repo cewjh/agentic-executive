@@ -21,7 +21,7 @@ function asRecord(input: unknown): Record<string, unknown> {
  * Deterministic server-side 4-tier HITL policy (Invariant #7).
  * Never relies on prompt wording alone.
  * - Tier 0 (Read/Search): not-applicable
- * - Tier 1 (Single reversible write): approved (returns [Undo] receipt)
+ * - Tier 1 (Single reversible write): not-applicable (executes cleanly and returns [Undo] receipt without synthetic approval pairs)
  * - Tier 2 (Batch / ambiguous / conflict): user-approval with plan preview
  * - Tier 3 (Irreversible / cascading blast radius): user-approval with server dry-run preview
  */
@@ -44,7 +44,7 @@ export async function evaluateToolHitlPolicy(
 		case "workspace_upsert_task":
 		case "kb_save_memory":
 		case "kb_ingest_attachment":
-			return { tier: 1, decision: "approved" };
+			return { tier: 1, decision: "not-applicable" };
 
 		case "workspace_bulk_reassign": {
 			const taskIds = Array.isArray(input.taskIds)
@@ -69,6 +69,37 @@ export async function evaluateToolHitlPolicy(
 		}
 
 		case "workspace_bulk_update_tasks": {
+			if (Array.isArray(input.updates)) {
+				const updates = input.updates
+					.filter(
+						(item): item is Record<string, unknown> =>
+							Boolean(item) && typeof item === "object" && typeof item.taskId === "string",
+					)
+					.map((item) => ({
+						taskId: item.taskId as string,
+						...(typeof item.status === "string" ? { status: item.status } : {}),
+						...(typeof item.priority === "string" ? { priority: item.priority } : {}),
+						...("assigneeId" in item && item.assigneeId !== undefined
+							? { assigneeId: typeof item.assigneeId === "string" ? item.assigneeId : null }
+							: {}),
+					}));
+				return {
+					tier: 2,
+					decision: "user-approval",
+					reason: {
+						tier: 2,
+						code: "hitl_bulk_update_plan",
+						params: {
+							count: updates.length,
+							heterogeneous: true,
+						},
+						preview: {
+							updates,
+						},
+					},
+				};
+			}
+
 			const taskIds = Array.isArray(input.taskIds)
 				? input.taskIds.filter((x): x is string => typeof x === "string")
 				: [];
@@ -139,9 +170,35 @@ export async function evaluateToolHitlPolicy(
 			};
 		}
 
+		case "workspace_bulk_create_members": {
+			const rawMembers = Array.isArray(input.members) ? input.members : [];
+			const members = rawMembers
+				.filter(
+					(item): item is Record<string, unknown> => Boolean(item) && typeof item === "object",
+				)
+				.map((item) => ({
+					name: typeof item.name === "string" ? item.name : "",
+					email: typeof item.email === "string" ? item.email : "",
+					role: typeof item.role === "string" ? item.role : "",
+					department: typeof item.department === "string" ? item.department : "",
+					weeklyCapacityHours:
+						typeof item.weeklyCapacityHours === "number" ? item.weeklyCapacityHours : undefined,
+				}));
+			return {
+				tier: 2,
+				decision: "user-approval",
+				reason: {
+					tier: 2,
+					code: "hitl_bulk_create_members_plan",
+					params: { count: members.length },
+					preview: { members },
+				},
+			};
+		}
+
 		case "workspace_manage_member": {
 			if (input.action !== "remove") {
-				return { tier: 1, decision: "approved" };
+				return { tier: 1, decision: "not-applicable" };
 			}
 			const userId = typeof input.userId === "string" ? input.userId : "";
 			let preview: unknown = null;
@@ -177,7 +234,7 @@ export async function evaluateToolHitlPolicy(
 
 		case "kb_delete_item": {
 			if (input.itemType === "memory") {
-				return { tier: 1, decision: "approved" };
+				return { tier: 1, decision: "not-applicable" };
 			}
 			if (input.itemType !== "document") {
 				return {
