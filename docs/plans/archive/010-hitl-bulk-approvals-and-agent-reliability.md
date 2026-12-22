@@ -279,15 +279,17 @@ export async function createUsersBulk(
   - For `isBulkUpdate`, support `rawInput.updates` array rendering each item's `key`, `title`, and per-row before → after diffs (`status`, `priority`, `assigneeId`).
 
 ## 6. Atomic Commit Sequence
-- [ ] **Commit 1 — `feat(workspace): add bulk member creation, per-task bulk update, and member status summary`**
+- [x] **Commit 1 — `feat(workspace): add bulk member creation, per-task bulk update, and member status summary`** (`54ad16d`)
   - Files: `src/shared/types.ts`, `src/worker/workspace/service.ts`, `src/worker/agent/tools/workspace-tools.ts`, `src/plugins/workspace-hub/index.ts`, `src/worker/agent/tools/workspace-tools.test.ts`
   - Proof: `npm run typecheck && npm run test:unit`
-- [ ] **Commit 2 — `feat(agent): streamline Tier-1 HITL, add bulk policy previews, and surface error telemetry`**
+- [x] **Commit 2 — `feat(agent): streamline Tier-1 HITL, add bulk policy previews, and surface error telemetry`** (`e910969`)
   - Files: `src/worker/agent/hitl-policy.ts`, `src/worker/agent/hitl-policy.test.ts`, `src/worker/agent/prompts.ts`, `src/worker/agent/prompts.test.ts`, `src/worker/agent/executive-chat-agent.ts`, `tests/worker/agent-hitl.worker.test.ts`
   - Proof: `npm run verify:fast`
-- [ ] **Commit 3 — `feat(ui): add risk-aware bulk HITL approval bar, batch previews, and error notices`**
+- [x] **Commit 3 — `feat(ui): add risk-aware bulk HITL approval bar, batch previews, and error notices`** (`ad45c22`)
   - Files: `src/client/features/chat/cards/BulkApprovalBar.tsx`, `src/client/features/chat/cards/PlanPreviewCard.tsx`, `src/client/features/chat/MessageList.tsx`, `src/client/features/chat/ExecutiveChatView.tsx`, `src/client/features/chat/ActivityTracePill.tsx`, `messages/en.json`, `messages/tr.json`, `tests/unit/message-list.test.ts`
   - Proof: `npm run i18n:compile && npm run verify:fast && npm run build`
+- [x] **Commit 4 (Blind Reviewer Round 1 Remediation) — `fix(agent): serialize tool approval frames and fail closed on missing Tier-3 previews`** (`f13caee`)
+  - Proof: `npm run verify:fast` (`24/24` files, `123/123` tests, Biome `144` files / `0` errors) + `npm run build` + Blind Reviewer Round 2 `VERDICT: PASS`
 
 ## 7. Pitfalls & Platform Guardrails
 - **Tool Count Assertions:** `tests/worker/agent-hitl.worker.test.ts` asserts `expect(Object.keys(all.tools)).toHaveLength(13)` — must update to `14` (`9` workspace-hub + `4` knowledge-hub + `1` web-research) and verify disabling `workspace-hub` still leaves `5` tools.
