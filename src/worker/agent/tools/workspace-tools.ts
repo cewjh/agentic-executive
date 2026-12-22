@@ -192,7 +192,7 @@ export function createWorkspaceTools(
 		}),
 
 		workspace_manage_member: tool({
-			description: `Create, update, or remove a single Workspace Hub team member (workspace cap: ${MAX_WORKSPACE_USERS} active members total). Prefer workspace_bulk_create_members when adding 2 or more members. Removal is Tier-3 gated with server-computed blast-radius preview.`,
+			description: `Create, update, or remove a single Workspace Hub team member (workspace cap: ${MAX_WORKSPACE_USERS} active members total). Prefer workspace_bulk_create_members when adding 2 or more members. Call directly — removal automatically opens a UI impact-confirmation card.`,
 			inputSchema: z.object({
 				action: z.enum(["create", "update", "remove"]),
 				userId: z.string().optional(),
@@ -258,7 +258,7 @@ export function createWorkspaceTools(
 		}),
 
 		workspace_bulk_create_members: tool({
-			description: `Create multiple team members in a single atomic batch call (workspace cap: ${MAX_WORKSPACE_USERS} active members total). Requires Tier-2 user approval before running. Prefer this over calling workspace_manage_member repeatedly when adding 2 or more members.`,
+			description: `Create multiple team members in a single atomic batch call (workspace cap: ${MAX_WORKSPACE_USERS} active members total). Call directly — the UI automatically presents a confirmation card before executing. Prefer this over calling workspace_manage_member repeatedly when adding 2 or more members.`,
 			inputSchema: WorkspaceBulkCreateMembersInputSchema,
 			execute: async ({ members }) =>
 				enqueueWrite(async () => {
@@ -280,7 +280,7 @@ export function createWorkspaceTools(
 
 		workspace_bulk_reassign: tool({
 			description:
-				"Reassign multiple tasks to a target team member (or unassign with null). Requires Tier-2 user approval before running.",
+				"Reassign multiple tasks to a target team member (or unassign with null). Call directly — the UI automatically presents a confirmation card before executing.",
 			inputSchema: z.object({
 				taskIds: z.array(z.string().min(1)).min(1).max(50),
 				toAssigneeId: z.string().min(1).nullable(),
@@ -311,7 +311,7 @@ export function createWorkspaceTools(
 
 		workspace_bulk_update_tasks: tool({
 			description:
-				"Update status, priority, and/or assigneeId for multiple tasks in a single batch call. Use taskIds[] + fields for a uniform change, or updates[] for per-task different changes (e.g. distributing tasks across different statuses) in one call. Requires Tier-2 user approval before running.",
+				"Update status, priority, and/or assigneeId for multiple tasks in a single batch call. Use taskIds[] + fields for a uniform change, or updates[] for per-task different changes (e.g. distributing tasks across different statuses) in one call. Call directly — the UI automatically presents a confirmation card before executing.",
 			inputSchema: WorkspaceBulkUpdateTasksInputSchema,
 			execute: async ({ taskIds, status, priority, assigneeId, updates }) =>
 				enqueueWrite(async () => {
@@ -343,7 +343,7 @@ export function createWorkspaceTools(
 		}),
 
 		workspace_bulk_create_tasks: tool({
-			description: `Create multiple tasks in a single atomic batch call (workspace cap: ${MAX_WORKSPACE_TASKS} active tasks total). Requires Tier-2 user approval before running. Prefer this over calling workspace_upsert_task repeatedly when creating 2 or more tasks.`,
+			description: `Create multiple tasks in a single atomic batch call (workspace cap: ${MAX_WORKSPACE_TASKS} active tasks total). Call directly — the UI automatically presents a confirmation card before executing. Prefer this over calling workspace_upsert_task repeatedly when creating 2 or more tasks.`,
 			inputSchema: z.object({
 				tasks: z
 					.array(

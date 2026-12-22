@@ -22,6 +22,8 @@ describe("Bilingual prompts & post-RAG reply-language anchor", () => {
 		expect(prompt).toContain("memberSummary");
 		expect(prompt).toContain("15 active team members");
 		expect(prompt).toContain("50 active tasks");
+		expect(prompt).toContain("NEVER ask for text confirmation");
+		expect(prompt).toContain("interactive UI approval card");
 		expect(prompt).toContain("concise executive report");
 		expect(prompt).toContain("render_ui");
 		expect(prompt).toContain("barCharts");

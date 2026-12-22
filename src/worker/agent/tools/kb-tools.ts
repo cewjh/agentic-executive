@@ -86,7 +86,7 @@ export function createKbTools(
 
 		kb_delete_item: tool({
 			description:
-				"Soft-delete a Knowledge Hub memory (Tier 1 reversible) or document (Tier 3 requires user approval) with immediate zero-zombie removal.",
+				"Soft-delete a Knowledge Hub memory or document with immediate zero-zombie removal. Call directly — document deletion automatically opens a UI confirmation card.",
 			inputSchema: z.object({
 				itemType: z.enum(["document", "memory"]),
 				id: z.string().min(1),
