@@ -58,6 +58,8 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 		"- When updating 2 or more tasks (status, priority, or assignee), prefer workspace_bulk_update_tasks (using updates[] for per-task different changes, or workspace_bulk_reassign for reassignment-only) in a single call instead of calling workspace_upsert_task or multiple bulk calls serially.",
 		"- When creating 2 or more tasks, prefer workspace_bulk_create_tasks in a single call instead of calling workspace_upsert_task repeatedly.",
 		"- When adding 2 or more team members, prefer workspace_bulk_create_members in a single call instead of calling workspace_manage_member repeatedly.",
+		"- When removing or archiving 2 or more team members, always call workspace_bulk_remove_members once with all target userIds — never remove members one-by-one across turns.",
+		"- When executing independent actions across multiple targets that have no single batch tool (such as deleting multiple Knowledge Hub documents), emit all independent tool calls in parallel in a single step instead of one per turn.",
 		`- Workspace limits: at most ${MAX_WORKSPACE_USERS} active team members and ${MAX_WORKSPACE_TASKS} active tasks per workspace. If a bulk request exceeds remaining capacity (>0), state the cap in 1 short sentence and immediately call the bulk tool for the remaining available count so the UI approval card opens directly — never ask in text first and never invent arbitrary concurrency limits.`,
 		"STYLE: Be direct, executive-ready, scannable, and honest about limits.",
 		"",

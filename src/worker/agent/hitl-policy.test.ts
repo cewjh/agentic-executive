@@ -127,6 +127,20 @@ describe("Deterministic 4-tier HITL policy", () => {
 			],
 		});
 
+		const bulkRemoveMembers = await evaluateToolHitlPolicy("workspace_bulk_remove_members", {
+			userIds: ["u-1", "u-2", "u-1"],
+			mode: "archive_only",
+		});
+		expect(bulkRemoveMembers.tier).toBe(3);
+		expect(bulkRemoveMembers.decision).toBe("user-approval");
+		expect(bulkRemoveMembers.reason?.code).toBe("hitl_bulk_remove_members_impact");
+		expect(bulkRemoveMembers.reason?.params).toEqual({
+			count: 2,
+			mode: "archive_only",
+			activeTaskCount: 0,
+			overdueP0Count: 0,
+		});
+
 		const removeMember = await evaluateToolHitlPolicy("workspace_manage_member", {
 			action: "remove",
 			userId: "u-deniz",

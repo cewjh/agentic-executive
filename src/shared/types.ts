@@ -109,6 +109,22 @@ export interface DeleteUserPreview {
 	suggestedReassignees: Array<MemberWorkload & { user: User }>;
 }
 
+export interface BulkRemoveMemberPreviewItem {
+	id: string;
+	name: string;
+	activeTaskCount: number;
+	totalEstimatedHours: number;
+	overdueP0Count: number;
+}
+
+export interface BulkRemoveUsersPreview {
+	members: BulkRemoveMemberPreviewItem[];
+	activeTaskCount: number;
+	totalEstimatedHours: number;
+	overdueP0Tasks: TaskWithDerived[];
+	missingPreviewCount: number;
+}
+
 export interface WorkloadSummary {
 	totalActiveTasks: number;
 	totalOverdue: number;

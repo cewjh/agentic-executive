@@ -19,6 +19,8 @@ describe("Bilingual prompts & post-RAG reply-language anchor", () => {
 		expect(prompt).toContain("updates[]");
 		expect(prompt).toContain("workspace_bulk_create_tasks");
 		expect(prompt).toContain("workspace_bulk_create_members");
+		expect(prompt).toContain("workspace_bulk_remove_members");
+		expect(prompt).toContain("in parallel in a single step");
 		expect(prompt).toContain("memberSummary");
 		expect(prompt).toContain("15 active team members");
 		expect(prompt).toContain("50 active tasks");

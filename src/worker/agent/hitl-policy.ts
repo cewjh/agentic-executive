@@ -1,5 +1,12 @@
 import { DEFAULT_WORKSPACE_ID } from "../../shared/constants";
-import type { HitlApprovalPayload, HitlDecision, HitlTier } from "../../shared/types";
+import type {
+	BulkRemoveMemberPreviewItem,
+	BulkRemoveUsersPreview,
+	HitlApprovalPayload,
+	HitlDecision,
+	HitlTier,
+	TaskWithDerived,
+} from "../../shared/types";
 import { getUserDeletePreview } from "../workspace/service";
 
 export interface HitlEvaluation {
@@ -192,6 +199,78 @@ export async function evaluateToolHitlPolicy(
 					code: "hitl_bulk_create_members_plan",
 					params: { count: members.length },
 					preview: { members },
+				},
+			};
+		}
+
+		case "workspace_bulk_remove_members": {
+			const rawIds = Array.isArray(input.userIds)
+				? input.userIds.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+				: [];
+			const uniqueIds = [...new Set(rawIds)];
+			const mode = typeof input.mode === "string" ? input.mode : "archive_only";
+			let activeTaskCount = 0;
+			let totalEstimatedHours = 0;
+			const overdueP0Tasks: TaskWithDerived[] = [];
+			const members: BulkRemoveMemberPreviewItem[] = [];
+			let missingPreviewCount = 0;
+
+			if (deps && uniqueIds.length > 0) {
+				const workspaceId = deps.workspaceId ?? DEFAULT_WORKSPACE_ID;
+				const settled = await Promise.allSettled(
+					uniqueIds.map((uid) => getUserDeletePreview(deps.db, uid, new Date(), workspaceId)),
+				);
+				for (let i = 0; i < settled.length; i += 1) {
+					const item = settled[i];
+					const uid = uniqueIds[i] ?? "";
+					if (item?.status === "fulfilled") {
+						const data = item.value;
+						members.push({
+							id: data.user.id,
+							name: data.user.name,
+							activeTaskCount: data.activeTaskCount,
+							totalEstimatedHours: data.totalEstimatedHours,
+							overdueP0Count: data.overdueP0Tasks.length,
+						});
+						activeTaskCount += data.activeTaskCount;
+						totalEstimatedHours += data.totalEstimatedHours;
+						overdueP0Tasks.push(...data.overdueP0Tasks);
+					} else {
+						missingPreviewCount += 1;
+						members.push({
+							id: uid,
+							name: uid,
+							activeTaskCount: 0,
+							totalEstimatedHours: 0,
+							overdueP0Count: 0,
+						});
+					}
+				}
+			} else {
+				missingPreviewCount = uniqueIds.length;
+			}
+
+			const preview: BulkRemoveUsersPreview = {
+				members,
+				activeTaskCount,
+				totalEstimatedHours: Math.round(totalEstimatedHours * 10) / 10,
+				overdueP0Tasks,
+				missingPreviewCount,
+			};
+
+			return {
+				tier: 3,
+				decision: "user-approval",
+				reason: {
+					tier: 3,
+					code: "hitl_bulk_remove_members_impact",
+					params: {
+						count: uniqueIds.length,
+						mode,
+						activeTaskCount,
+						overdueP0Count: overdueP0Tasks.length,
+					},
+					preview,
 				},
 			};
 		}

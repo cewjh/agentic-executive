@@ -18,6 +18,7 @@ export const workspaceHubPlugin: ExecutivePlugin = {
 		{ name: "workspace_bulk_update_tasks", riskTier: 2 },
 		{ name: "workspace_bulk_create_tasks", riskTier: 2 },
 		{ name: "workspace_bulk_create_members", riskTier: 2 },
+		{ name: "workspace_bulk_remove_members", riskTier: 3 },
 		{ name: "workspace_manage_member", riskTier: 3 },
 	],
 	createTools: (ctx) =>

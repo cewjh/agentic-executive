@@ -207,6 +207,7 @@ function AssistantMessageRow({
 		const payload = parseApprovalPayload(approvalReason);
 		const isTier3 =
 			payload?.tier === 3 ||
+			toolName === "workspace_bulk_remove_members" ||
 			(toolName === "workspace_manage_member" && rawInput.action === "remove") ||
 			(toolName === "kb_delete_item" && rawInput.itemType === "document");
 		const entry: PendingApprovalItem = {
@@ -322,11 +323,13 @@ function AssistantMessageRow({
 							toolName === "workspace_bulk_update_tasks" ||
 							toolName === "workspace_bulk_create_tasks" ||
 							toolName === "workspace_bulk_create_members" ||
+							toolName === "workspace_bulk_remove_members" ||
 							(toolName === "workspace_manage_member" && rawInput.action === "remove") ||
 							(toolName === "kb_delete_item" && rawInput.itemType === "document"))))
 			) {
 				const isTier3 =
 					payload?.tier === 3 ||
+					toolName === "workspace_bulk_remove_members" ||
 					(toolName === "workspace_manage_member" && rawInput.action === "remove") ||
 					(toolName === "kb_delete_item" && rawInput.itemType === "document");
 				const approvalState =
@@ -481,6 +484,14 @@ function AssistantMessageRow({
 					<UndoReceiptBar
 						key={`${msg.id}-bulkcm-${toolCallId}`}
 						summary={m.chat_card_bulk_create_members_done({ count })}
+					/>,
+				);
+			} else if (toolName === "workspace_bulk_remove_members") {
+				const count = Number(rawOutput.removedCount ?? 0);
+				bodyBlocks.push(
+					<UndoReceiptBar
+						key={`${msg.id}-bulkrm-${toolCallId}`}
+						summary={m.chat_card_bulk_remove_members_done({ count })}
 					/>,
 				);
 			} else if (toolName === "kb_save_memory") {

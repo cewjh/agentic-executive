@@ -20,6 +20,7 @@ import {
 	listTasks,
 	listUsers,
 	removeUser,
+	removeUsersBulk,
 	updateTask,
 	updateTasksBulk,
 	updateUser,
@@ -31,7 +32,9 @@ export const WorkspaceBulkCreateMembersInputSchema = z.object({
 		.array(
 			z.object({
 				name: z.string().min(1).max(120),
-				email: z.email(),
+				email: z
+					.email()
+					.describe("ASCII-only email address without diacritics (e.g. gokhan.sari@example.com)"),
 				role: z.string().min(1).max(120),
 				department: z.string().min(1).max(120),
 				weeklyCapacityHours: z.number().finite().positive().max(168).optional(),
@@ -40,6 +43,16 @@ export const WorkspaceBulkCreateMembersInputSchema = z.object({
 		.min(1)
 		.max(MAX_WORKSPACE_USERS),
 });
+
+export const WorkspaceBulkRemoveMembersInputSchema = z
+	.object({
+		userIds: z.array(z.string().min(1)).min(1).max(MAX_WORKSPACE_USERS),
+		mode: z.enum(["reassign_and_archive", "archive_only", "hard_delete"]).default("archive_only"),
+		reassignToUserId: z.string().min(1).optional(),
+	})
+	.refine((data) => data.mode !== "reassign_and_archive" || Boolean(data.reassignToUserId), {
+		message: "reassignToUserId is required when mode is reassign_and_archive",
+	});
 
 export const WorkspaceBulkUpdateTasksInputSchema = z
 	.object({
@@ -129,7 +142,7 @@ export function createWorkspaceTools(
 
 		workspace_get_member_workload: tool({
 			description:
-				"Compute deterministic live team workload percentages, active hours, overdue counts, and P0 overdue counts from D1. Never estimate percentages yourself.",
+				"Compute deterministic live team workload percentages, active hours, overdue counts, and P0 overdue counts from D1. Omit userId to retrieve all active members in a single call. Never estimate percentages yourself.",
 			inputSchema: z.object({
 				userId: z.string().optional(),
 			}),
@@ -192,12 +205,15 @@ export function createWorkspaceTools(
 		}),
 
 		workspace_manage_member: tool({
-			description: `Create, update, or remove a single Workspace Hub team member (workspace cap: ${MAX_WORKSPACE_USERS} active members total). Prefer workspace_bulk_create_members when adding 2 or more members. Call directly — removal automatically opens a UI impact-confirmation card.`,
+			description: `Create, update, or remove a single Workspace Hub team member (workspace cap: ${MAX_WORKSPACE_USERS} active members total). Prefer workspace_bulk_create_members when adding 2+ members and workspace_bulk_remove_members when removing 2+ members. Call directly — removal automatically opens a UI impact-confirmation card.`,
 			inputSchema: z.object({
 				action: z.enum(["create", "update", "remove"]),
 				userId: z.string().optional(),
 				name: z.string().min(1).max(120).optional(),
-				email: z.email().optional(),
+				email: z
+					.email()
+					.describe("ASCII-only email address without diacritics (e.g. gokhan.sari@example.com)")
+					.optional(),
 				role: z.string().min(1).max(120).optional(),
 				department: z.string().min(1).max(120).optional(),
 				weeklyCapacityHours: z.number().finite().positive().max(168).optional(),
@@ -272,6 +288,32 @@ export function createWorkspaceTools(
 					const res = await createUsersBulk(db, normalized, new Date(), workspaceId);
 					return {
 						...res,
+						undoScope: "workspace" as const,
+						languageAnchor: anchor(),
+					};
+				}),
+		}),
+
+		workspace_bulk_remove_members: tool({
+			description: `Remove or archive multiple team members in a single atomic batch call (up to ${MAX_WORKSPACE_USERS} members). Call directly — the UI automatically presents a combined impact-confirmation card before executing. Always prefer this over calling workspace_manage_member repeatedly when removing 2 or more members.`,
+			inputSchema: WorkspaceBulkRemoveMembersInputSchema,
+			execute: async ({ userIds, mode, reassignToUserId }) =>
+				enqueueWrite(async () => {
+					const resolvedMode = mode ?? "archive_only";
+					const res = await removeUsersBulk(
+						db,
+						userIds,
+						{
+							mode: resolvedMode,
+							reassignToUserId,
+						},
+						new Date(),
+						workspaceId,
+					);
+					return {
+						...res,
+						action: "remove",
+						mode: resolvedMode,
 						undoScope: "workspace" as const,
 						languageAnchor: anchor(),
 					};

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	createSerialQueue,
 	WorkspaceBulkCreateMembersInputSchema,
+	WorkspaceBulkRemoveMembersInputSchema,
 	WorkspaceBulkUpdateTasksInputSchema,
 } from "./workspace-tools";
 
@@ -99,6 +100,34 @@ describe("Workspace bulk tool schemas", () => {
 		expect(
 			WorkspaceBulkCreateMembersInputSchema.safeParse({
 				members: [{ ...validMember, email: "not-an-email" }],
+			}).success,
+		).toBe(false);
+	});
+
+	it("validates workspace_bulk_remove_members bounds and reassignToUserId requirement", () => {
+		expect(
+			WorkspaceBulkRemoveMembersInputSchema.safeParse({
+				userIds: ["u-1", "u-2"],
+				mode: "archive_only",
+			}).success,
+		).toBe(true);
+		expect(
+			WorkspaceBulkRemoveMembersInputSchema.safeParse({
+				userIds: ["u-1", "u-2"],
+				mode: "reassign_and_archive",
+				reassignToUserId: "u-3",
+			}).success,
+		).toBe(true);
+		expect(
+			WorkspaceBulkRemoveMembersInputSchema.safeParse({
+				userIds: ["u-1", "u-2"],
+				mode: "reassign_and_archive",
+			}).success,
+		).toBe(false);
+		expect(WorkspaceBulkRemoveMembersInputSchema.safeParse({ userIds: [] }).success).toBe(false);
+		expect(
+			WorkspaceBulkRemoveMembersInputSchema.safeParse({
+				userIds: Array.from({ length: 16 }, (_, i) => `u-${i}`),
 			}).success,
 		).toBe(false);
 	});

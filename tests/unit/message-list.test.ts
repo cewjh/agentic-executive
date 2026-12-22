@@ -806,4 +806,79 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 		expect(hetHtml).toContain("In review");
 		expect(hetHtml).toContain("Done");
 	});
+
+	it("renders DestructiveImpactCard for workspace_bulk_remove_members and UndoReceiptBar on completion", () => {
+		const approvalMsg = {
+			id: "m-bulk-remove-wait",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_bulk_remove_members",
+					toolCallId: "call-brm-1",
+					state: "approval-requested",
+					input: { userIds: ["u-1", "u-2", "u-3"], mode: "archive_only" },
+					approval: {
+						id: "ap-brm-1",
+						reason: JSON.stringify({
+							tier: 3,
+							code: "hitl_bulk_remove_members_impact",
+							params: { count: 3, mode: "archive_only", activeTaskCount: 2, overdueP0Count: 1 },
+							preview: {
+								members: [
+									{
+										id: "u-1",
+										name: "Berkay Demir",
+										activeTaskCount: 0,
+										totalEstimatedHours: 0,
+										overdueP0Count: 0,
+									},
+									{
+										id: "u-2",
+										name: "Cem Yıldız",
+										activeTaskCount: 2,
+										totalEstimatedHours: 14,
+										overdueP0Count: 1,
+									},
+									{
+										id: "u-3",
+										name: "Defne Kaya",
+										activeTaskCount: 0,
+										totalEstimatedHours: 0,
+										overdueP0Count: 0,
+									},
+								],
+								activeTaskCount: 2,
+								totalEstimatedHours: 14,
+								overdueP0Tasks: [sampleTasks[0]],
+								missingPreviewCount: 0,
+							},
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+
+		const waitHtml = renderMessages([approvalMsg]);
+		expect(waitHtml).toContain("Confirm bulk member removal");
+		expect(waitHtml).toContain("Berkay Demir");
+		expect(waitHtml).toContain("Cem Yıldız");
+		expect(waitHtml).toContain("Defne Kaya");
+		expect(waitHtml).toContain("Confirm removal (3)");
+		expect(waitHtml).toContain("ENG-42");
+
+		const doneMsg = {
+			id: "m-bulk-remove-done",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_bulk_remove_members",
+					toolCallId: "call-brm-2",
+					state: "output-available",
+					input: { userIds: ["u-1", "u-2", "u-3"], mode: "archive_only" },
+					output: { removedCount: 3, users: [], auditIds: ["a1", "a2", "a3"] },
+				},
+			],
+		} as unknown as UIMessage;
+		expect(renderMessages([doneMsg])).toContain("Removed 3 team member(s)");
+	});
 });

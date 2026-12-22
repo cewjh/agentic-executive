@@ -1,6 +1,11 @@
 import { CheckCircle, ShieldWarning, XCircle } from "@phosphor-icons/react";
 import { useState } from "react";
-import type { DeleteUserPreview, HitlApprovalPayload, User } from "../../../../shared/types";
+import type {
+	BulkRemoveUsersPreview,
+	DeleteUserPreview,
+	HitlApprovalPayload,
+	User,
+} from "../../../../shared/types";
 import { Badge, Button } from "../../../components/ui";
 import * as m from "../../../paraglide/messages.js";
 
@@ -47,9 +52,31 @@ export function DestructiveImpactCard({
 	};
 
 	const isRemoveMember = toolName === "workspace_manage_member";
+	const isBulkRemoveMembers = toolName === "workspace_bulk_remove_members";
 	const isDeleteDoc = toolName === "kb_delete_item";
 
-	const preview = (payload?.preview ?? null) as Partial<DeleteUserPreview> | null;
+	const preview = isRemoveMember
+		? ((payload?.preview ?? null) as Partial<DeleteUserPreview> | null)
+		: null;
+	const bulkPreview = isBulkRemoveMembers
+		? ((payload?.preview ?? null) as Partial<BulkRemoveUsersPreview> | null)
+		: null;
+	const rawUserIds =
+		isBulkRemoveMembers && Array.isArray(rawInput.userIds)
+			? [...new Set(rawInput.userIds.filter((x): x is string => typeof x === "string"))]
+			: [];
+	const bulkMembers =
+		isBulkRemoveMembers && Array.isArray(bulkPreview?.members) && bulkPreview.members.length > 0
+			? bulkPreview.members
+			: rawUserIds.map((id) => ({
+					id,
+					name: users.find((u) => u.id === id)?.name ?? id,
+					activeTaskCount: 0,
+					totalEstimatedHours: 0,
+					overdueP0Count: 0,
+				}));
+	const bulkCount = bulkMembers.length || Number(payload?.params?.count ?? 0);
+
 	const mode = typeof rawInput.mode === "string" ? rawInput.mode : "archive_only";
 	const targetMemberName =
 		preview?.user?.name ??
@@ -62,6 +89,17 @@ export function DestructiveImpactCard({
 			: null;
 	const docTitle = String(payload?.params?.title ?? rawInput.id ?? "");
 	const docChunks = Number(payload?.params?.chunkCount ?? 0);
+
+	const impactActiveTasks = isBulkRemoveMembers
+		? (bulkPreview?.activeTaskCount ?? Number(payload?.params?.activeTaskCount ?? 0))
+		: (preview?.activeTaskCount ?? 0);
+	const impactHours = isBulkRemoveMembers
+		? (bulkPreview?.totalEstimatedHours ?? 0)
+		: (preview?.totalEstimatedHours ?? 0);
+	const impactOverdueP0 = isBulkRemoveMembers
+		? (bulkPreview?.overdueP0Tasks ?? [])
+		: (preview?.overdueP0Tasks ?? []);
+	const showImpactBlock = (isRemoveMember && preview) || (isBulkRemoveMembers && bulkPreview);
 
 	return (
 		<article
@@ -88,11 +126,13 @@ export function DestructiveImpactCard({
 						style={{ color: "var(--status-danger)", flexShrink: 0 }}
 					/>
 					<h4 className="text-[14px] font-medium" style={{ color: "var(--ink-primary)" }}>
-						{isRemoveMember
-							? m.chat_hitl_remove_title()
-							: isDeleteDoc
-								? m.chat_hitl_doc_title()
-								: m.chat_hitl_unknown_title()}
+						{isBulkRemoveMembers
+							? m.chat_hitl_bulk_remove_title()
+							: isRemoveMember
+								? m.chat_hitl_remove_title()
+								: isDeleteDoc
+									? m.chat_hitl_doc_title()
+									: m.chat_hitl_unknown_title()}
 					</h4>
 				</div>
 				<Badge tone="danger">{m.chat_hitl_tier3_badge()}</Badge>
@@ -115,15 +155,33 @@ export function DestructiveImpactCard({
 					</div>
 				)}
 
+				{isBulkRemoveMembers && reassignTargetName && (
+					<span className="text-[12.5px]" style={{ color: "var(--ink-secondary)" }}>
+						{m.chat_hitl_reassign_to({ name: reassignTargetName })}
+					</span>
+				)}
+
 				<p className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
-					{isRemoveMember
-						? m.chat_hitl_remove_summary({ mode: modeLabel(mode) })
-						: isDeleteDoc
-							? m.chat_hitl_doc_summary({ title: docTitle, chunks: docChunks })
-							: m.chat_hitl_irreversible_note()}
+					{isBulkRemoveMembers
+						? m.chat_hitl_bulk_remove_summary({ count: bulkCount, mode: modeLabel(mode) })
+						: isRemoveMember
+							? m.chat_hitl_remove_summary({ mode: modeLabel(mode) })
+							: isDeleteDoc
+								? m.chat_hitl_doc_summary({ title: docTitle, chunks: docChunks })
+								: m.chat_hitl_irreversible_note()}
 				</p>
 
-				{isRemoveMember && preview && (
+				{isBulkRemoveMembers && bulkMembers.length > 0 && (
+					<div className="flex flex-wrap gap-1.5">
+						{bulkMembers.map((member) => (
+							<Badge key={member.id} tone="neutral">
+								{member.name}
+							</Badge>
+						))}
+					</div>
+				)}
+
+				{showImpactBlock && (
 					<div
 						className="flex flex-col gap-2 rounded-[8px] border p-2.5 text-[12.5px]"
 						style={{
@@ -133,23 +191,23 @@ export function DestructiveImpactCard({
 					>
 						<div className="flex flex-wrap gap-2">
 							<Badge tone="neutral" mono>
-								{m.delete_member_blast_tasks({ count: preview.activeTaskCount ?? 0 })}
+								{m.delete_member_blast_tasks({ count: impactActiveTasks })}
 							</Badge>
 							<Badge tone="neutral" mono>
-								{m.delete_member_blast_hours({ hours: preview.totalEstimatedHours ?? 0 })}
+								{m.delete_member_blast_hours({ hours: impactHours })}
 							</Badge>
-							{(preview.overdueP0Tasks?.length ?? 0) > 0 && (
+							{impactOverdueP0.length > 0 && (
 								<Badge tone="danger" mono>
-									{m.delete_member_blast_p0({ count: preview.overdueP0Tasks?.length ?? 0 })}
+									{m.delete_member_blast_p0({ count: impactOverdueP0.length })}
 								</Badge>
 							)}
 						</div>
-						{preview.overdueP0Tasks && preview.overdueP0Tasks.length > 0 && (
+						{impactOverdueP0.length > 0 && (
 							<ul
 								className="flex flex-col gap-1 text-[12px]"
 								style={{ color: "var(--status-danger)" }}
 							>
-								{preview.overdueP0Tasks.map((t) => (
+								{impactOverdueP0.map((t) => (
 									<li key={t.id} className="truncate">
 										<span className="font-mono">{t.key}</span> · {t.title}
 									</li>
@@ -204,11 +262,13 @@ export function DestructiveImpactCard({
 							disabled={submitting}
 							onClick={() => handleDecision(true)}
 						>
-							{isRemoveMember
-								? m.chat_hitl_remove_approve()
-								: isDeleteDoc
-									? m.chat_hitl_doc_approve()
-									: m.chat_hitl_approve()}
+							{isBulkRemoveMembers
+								? m.chat_hitl_bulk_remove_approve({ count: bulkCount })
+								: isRemoveMember
+									? m.chat_hitl_remove_approve()
+									: isDeleteDoc
+										? m.chat_hitl_doc_approve()
+										: m.chat_hitl_approve()}
 						</Button>
 					</div>
 				)}

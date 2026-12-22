@@ -1166,6 +1166,189 @@ export async function removeUser(
 	};
 }
 
+export async function removeUsersBulk(
+	db: D1Database,
+	userIds: readonly string[],
+	input: z.infer<typeof RemoveUserInputSchema>,
+	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<{
+	removedCount: number;
+	users: User[];
+	affectedTaskIds: string[];
+	auditIds: string[];
+	reversible: boolean;
+}> {
+	const uniqueIds = [...new Set(userIds.filter((id) => id.trim().length > 0))];
+	if (uniqueIds.length === 0) {
+		return {
+			removedCount: 0,
+			users: [],
+			affectedTaskIds: [],
+			auditIds: [],
+			reversible: input.mode !== "hard_delete",
+		};
+	}
+
+	if (input.mode === "reassign_and_archive") {
+		if (!input.reassignToUserId || uniqueIds.includes(input.reassignToUserId)) {
+			throw new WorkspaceServiceError(400, "invalid_reassign_target");
+		}
+		const target = await getUserById(db, input.reassignToUserId, workspaceId);
+		if (target?.status !== "active") {
+			throw new WorkspaceServiceError(400, "invalid_reassign_target");
+		}
+	}
+
+	const userPlaceholders = uniqueIds.map(() => "?").join(", ");
+	const userRows = await db
+		.prepare(
+			`SELECT id, name, email, role, department, weekly_capacity_hours, avatar_initials, status, created_at, updated_at
+			 FROM users
+			 WHERE workspace_id = ? AND id IN (${userPlaceholders})`,
+		)
+		.bind(workspaceId, ...uniqueIds)
+		.all<UserRow>();
+
+	const usersById = new Map<string, User>();
+	for (const row of userRows.results) {
+		usersById.set(row.id, mapUser(row));
+	}
+	const prevUsers: User[] = [];
+	for (const uid of uniqueIds) {
+		const user = usersById.get(uid);
+		if (user?.status !== "active") {
+			throw new WorkspaceServiceError(404, "user_not_found");
+		}
+		prevUsers.push(user);
+	}
+
+	const assignedRows = await db
+		.prepare(
+			`SELECT id, status, assignee_id, record_state
+			 FROM tasks
+			 WHERE workspace_id = ? AND record_state = 'active' AND assignee_id IN (${userPlaceholders})
+			 LIMIT 500`,
+		)
+		.bind(workspaceId, ...uniqueIds)
+		.all<{
+			id: string;
+			status: TaskStatus;
+			assignee_id: string | null;
+			record_state: RecordState;
+		}>();
+
+	const openByUser = new Map<string, string[]>();
+	const closedByUser = new Map<string, string[]>();
+	const allOpenTaskIds: string[] = [];
+	for (const row of assignedRows.results) {
+		if (!row.assignee_id) continue;
+		const isClosed = row.status === "done" || row.status === "cancelled";
+		const bucketMap = isClosed ? closedByUser : openByUser;
+		const list = bucketMap.get(row.assignee_id) ?? [];
+		list.push(row.id);
+		bucketMap.set(row.assignee_id, list);
+		if (!isClosed) {
+			allOpenTaskIds.push(row.id);
+		}
+	}
+
+	const ts = now.toISOString();
+	const nextStatus: UserStatus = input.mode === "hard_delete" ? "deleted" : "archived";
+	const action =
+		input.mode === "reassign_and_archive"
+			? "user_reassign_and_archive"
+			: input.mode === "archive_only"
+				? "user_archive_only"
+				: "user_hard_delete";
+
+	const updatedUsers: User[] = [];
+	const auditIds: string[] = [];
+	const stmts: D1PreparedStatement[] = [];
+
+	for (const prev of prevUsers) {
+		const openTaskIds = openByUser.get(prev.id) ?? [];
+		const closedTaskIds = closedByUser.get(prev.id) ?? [];
+		const auditId = makeId("aud");
+		auditIds.push(auditId);
+		updatedUsers.push({ ...prev, status: nextStatus, updatedAt: ts });
+
+		stmts.push(
+			db
+				.prepare("UPDATE users SET status = ?, updated_at = ? WHERE id = ? AND workspace_id = ?")
+				.bind(nextStatus, ts, prev.id, workspaceId),
+		);
+
+		if (input.mode === "reassign_and_archive" && input.reassignToUserId) {
+			for (const tid of openTaskIds) {
+				stmts.push(
+					db
+						.prepare(
+							"UPDATE tasks SET assignee_id = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+						)
+						.bind(input.reassignToUserId, ts, tid, workspaceId),
+				);
+			}
+		} else if (input.mode === "archive_only") {
+			for (const tid of openTaskIds) {
+				stmts.push(
+					db
+						.prepare(
+							"UPDATE tasks SET assignee_id = NULL, updated_at = ? WHERE id = ? AND workspace_id = ?",
+						)
+						.bind(ts, tid, workspaceId),
+				);
+			}
+		} else {
+			for (const tid of openTaskIds) {
+				stmts.push(
+					db
+						.prepare(
+							"UPDATE tasks SET record_state = 'deleted', updated_at = ? WHERE id = ? AND workspace_id = ?",
+						)
+						.bind(ts, tid, workspaceId),
+				);
+			}
+			for (const tid of closedTaskIds) {
+				stmts.push(
+					db
+						.prepare(
+							"UPDATE tasks SET assignee_id = NULL, updated_at = ? WHERE id = ? AND workspace_id = ?",
+						)
+						.bind(ts, tid, workspaceId),
+				);
+			}
+		}
+
+		stmts.push(
+			db
+				.prepare(
+					`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+					 VALUES (?, ?, 'user', ?, ?, ?, ?, NULL, 'team_removed_toast', ?, ?)`,
+				)
+				.bind(
+					auditId,
+					workspaceId,
+					prev.id,
+					action,
+					JSON.stringify({ user: prev, openTaskIds, closedTaskIds }),
+					JSON.stringify({ mode: input.mode, reassignToUserId: input.reassignToUserId ?? null }),
+					JSON.stringify({ name: prev.name }),
+					ts,
+				),
+		);
+	}
+
+	await db.batch(stmts);
+	return {
+		removedCount: updatedUsers.length,
+		users: updatedUsers,
+		affectedTaskIds: allOpenTaskIds,
+		auditIds,
+		reversible: input.mode !== "hard_delete",
+	};
+}
+
 export async function undoAuditAction(
 	db: D1Database,
 	auditId: string,

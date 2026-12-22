@@ -50,12 +50,18 @@ export function aggregateTier3Impact(items: readonly PendingApprovalItem[]): Tie
 			hasIrreversible = true;
 		}
 
+		const preview = (item.payload?.preview ?? null) as
+			| (Partial<DeleteUserPreview> & { missingPreviewCount?: unknown })
+			| null;
 		const hasPreview = Boolean(item.payload?.preview && typeof item.payload.preview === "object");
-		if (!hasPreview) {
+		if (
+			!hasPreview ||
+			(item.toolName === "workspace_bulk_remove_members" &&
+				typeof preview?.missingPreviewCount === "number" &&
+				preview.missingPreviewCount > 0)
+		) {
 			hasUnknownImpact = true;
 		}
-
-		const preview = (item.payload?.preview ?? null) as Partial<DeleteUserPreview> | null;
 		const activeTasks =
 			typeof preview?.activeTaskCount === "number"
 				? preview.activeTaskCount

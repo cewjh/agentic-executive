@@ -85,17 +85,18 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		await seedDemoData(env.DB, DEFAULT_WORKSPACE_ID);
 	});
 
-	it("exposes all 14 tools when plugins are enabled, excludes disabled plugins, and degrades web_search gracefully", async () => {
+	it("exposes all 15 tools when plugins are enabled, excludes disabled plugins, and degrades web_search gracefully", async () => {
 		const all = await getEnabledPluginTools(env.DB, {
 			env,
 			locale: "en",
 			replyLanguageMode: "auto",
 			sessionId: "s-test",
 		});
-		expect(Object.keys(all.tools)).toHaveLength(14);
+		expect(Object.keys(all.tools)).toHaveLength(15);
 		expect(all.tools.workspace_bulk_update_tasks).toBeDefined();
 		expect(all.tools.workspace_bulk_create_tasks).toBeDefined();
 		expect(all.tools.workspace_bulk_create_members).toBeDefined();
+		expect(all.tools.workspace_bulk_remove_members).toBeDefined();
 
 		// workspace_search returns deterministic server-computed summary counts and memberSummary
 		const searchTool = all.tools.workspace_search as unknown as {
@@ -138,7 +139,7 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		expect(webRes.unavailable).toBe(true);
 		expect(webRes.reasonCode).toBe("missing_api_key");
 
-		// Disabling workspace-hub removes its 9 tools cleanly
+		// Disabling workspace-hub removes its 10 tools cleanly
 		await setPluginEnabled(env.DB, env, "workspace-hub", false);
 		const reduced = await getEnabledPluginTools(env.DB, {
 			env,
@@ -148,6 +149,7 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		});
 		expect(Object.keys(reduced.tools)).toHaveLength(5);
 		expect(reduced.tools.workspace_search).toBeUndefined();
+		expect(reduced.tools.workspace_bulk_remove_members).toBeUndefined();
 		expect(reduced.tools.workspace_bulk_update_tasks).toBeUndefined();
 		expect(reduced.tools.workspace_bulk_create_tasks).toBeUndefined();
 		expect(reduced.tools.workspace_bulk_create_members).toBeUndefined();
@@ -975,5 +977,87 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		expect(statusArg.code).toBe(SpanStatusCode.ERROR);
 		expect(statusArg.message.length).toBe(300);
 		expect(endSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("previews and atomically archives multiple members via workspace_bulk_remove_members in one call", async () => {
+		const all = await getEnabledPluginTools(env.DB, {
+			env,
+			locale: "en",
+			replyLanguageMode: "auto",
+			sessionId: "s-bulk-remove",
+		});
+		const bulkCreateTool = all.tools.workspace_bulk_create_members as unknown as {
+			execute: (input: {
+				members: Array<{ name: string; email: string; role: string; department: string }>;
+			}) => Promise<{ users: Array<{ id: string; name: string }> }>;
+		};
+		const created = await bulkCreateTool.execute({
+			members: [
+				{
+					name: "Temp One",
+					email: "temp1@example.com",
+					role: "Engineer",
+					department: "Engineering",
+				},
+				{
+					name: "Temp Two",
+					email: "temp2@example.com",
+					role: "Designer",
+					department: "Design",
+				},
+			],
+		});
+		const targetIds = created.users.map((u) => u.id);
+
+		// Parallel Tier-3 preview
+		const evalRes = await evaluateToolHitlPolicy(
+			"workspace_bulk_remove_members",
+			{ userIds: targetIds, mode: "archive_only" },
+			{ db: env.DB },
+		);
+		expect(evalRes.tier).toBe(3);
+		expect(evalRes.decision).toBe("user-approval");
+		expect(evalRes.reason?.code).toBe("hitl_bulk_remove_members_impact");
+		const preview = evalRes.reason?.preview as {
+			members: Array<{ id: string; name: string }>;
+			activeTaskCount: number;
+			missingPreviewCount: number;
+		};
+		expect(preview.members).toHaveLength(2);
+		expect(preview.activeTaskCount).toBe(0);
+		expect(preview.missingPreviewCount).toBe(0);
+
+		const bulkRemoveTool = all.tools.workspace_bulk_remove_members as unknown as {
+			execute: (input: {
+				userIds: string[];
+				mode: "archive_only" | "reassign_and_archive" | "hard_delete";
+				reassignToUserId?: string;
+			}) => Promise<{ removedCount: number; auditIds: string[]; reversible: boolean }>;
+		};
+
+		// Reject self-reassignment target
+		await expect(
+			bulkRemoveTool.execute({
+				userIds: targetIds,
+				mode: "reassign_and_archive",
+				reassignToUserId: targetIds[0],
+			}),
+		).rejects.toThrow("invalid_reassign_target");
+
+		// Execute atomically in 1 batch
+		const removed = await bulkRemoveTool.execute({ userIds: targetIds, mode: "archive_only" });
+		expect(removed.removedCount).toBe(2);
+		expect(removed.auditIds).toHaveLength(2);
+		expect(removed.reversible).toBe(true);
+
+		const searchTool = all.tools.workspace_search as unknown as {
+			execute: (input: Record<string, never>) => Promise<{
+				memberSummary: { totalUsers: number; activeUsers: number; archivedUsers: number };
+			}>;
+		};
+		const searchRes = await searchTool.execute({});
+		expect(searchRes.memberSummary.totalUsers).toBe(6);
+		expect(searchRes.memberSummary.activeUsers).toBe(4);
+		expect(searchRes.memberSummary.archivedUsers).toBe(2);
 	});
 });
