@@ -80,18 +80,19 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		await seedDemoData(env.DB, DEFAULT_WORKSPACE_ID);
 	});
 
-	it("exposes all 13 tools when plugins are enabled, excludes disabled plugins, and degrades web_search gracefully", async () => {
+	it("exposes all 14 tools when plugins are enabled, excludes disabled plugins, and degrades web_search gracefully", async () => {
 		const all = await getEnabledPluginTools(env.DB, {
 			env,
 			locale: "en",
 			replyLanguageMode: "auto",
 			sessionId: "s-test",
 		});
-		expect(Object.keys(all.tools)).toHaveLength(13);
+		expect(Object.keys(all.tools)).toHaveLength(14);
 		expect(all.tools.workspace_bulk_update_tasks).toBeDefined();
 		expect(all.tools.workspace_bulk_create_tasks).toBeDefined();
+		expect(all.tools.workspace_bulk_create_members).toBeDefined();
 
-		// workspace_search returns deterministic server-computed summary counts
+		// workspace_search returns deterministic server-computed summary counts and memberSummary
 		const searchTool = all.tools.workspace_search as unknown as {
 			execute: (input: Record<string, never>) => Promise<{
 				tasks: Array<{ status: string }>;
@@ -100,6 +101,14 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 					activeTasks: number;
 					byStatus: Record<string, number>;
 					byPriority: Record<string, number>;
+				};
+				memberSummary: {
+					totalUsers: number;
+					activeUsers: number;
+					archivedUsers: number;
+					deletedUsers: number;
+					maxActiveUsers: number;
+					remainingUserCapacity: number;
 				};
 			}>;
 		};
@@ -110,6 +119,11 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		expect(searchRes.summary.activeTasks).toBe(
 			searchRes.tasks.filter((t) => t.status !== "done" && t.status !== "cancelled").length,
 		);
+		expect(searchRes.memberSummary.activeUsers).toBe(4);
+		expect(searchRes.memberSummary.archivedUsers).toBe(0);
+		expect(searchRes.memberSummary.totalUsers).toBe(4);
+		expect(searchRes.memberSummary.maxActiveUsers).toBe(15);
+		expect(searchRes.memberSummary.remainingUserCapacity).toBe(11);
 
 		// web_search degrades gracefully without API key
 		const webTool = all.tools.web_search as unknown as {
@@ -119,7 +133,7 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		expect(webRes.unavailable).toBe(true);
 		expect(webRes.reasonCode).toBe("missing_api_key");
 
-		// Disabling workspace-hub removes its 8 tools cleanly
+		// Disabling workspace-hub removes its 9 tools cleanly
 		await setPluginEnabled(env.DB, env, "workspace-hub", false);
 		const reduced = await getEnabledPluginTools(env.DB, {
 			env,
@@ -131,6 +145,7 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		expect(reduced.tools.workspace_search).toBeUndefined();
 		expect(reduced.tools.workspace_bulk_update_tasks).toBeUndefined();
 		expect(reduced.tools.workspace_bulk_create_tasks).toBeUndefined();
+		expect(reduced.tools.workspace_bulk_create_members).toBeUndefined();
 	});
 
 	it("updates multiple tasks in one batch via workspace_bulk_update_tasks and forces final summary on last step", async () => {

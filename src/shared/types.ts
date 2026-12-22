@@ -126,6 +126,22 @@ export interface WorkspaceTaskSummary {
 	byPriority: Record<TaskPriority, number>;
 }
 
+export interface WorkspaceMemberSummary {
+	totalUsers: number;
+	activeUsers: number;
+	archivedUsers: number;
+	deletedUsers: number;
+	maxActiveUsers: number;
+	remainingUserCapacity: number;
+}
+
+export interface BulkTaskUpdateItem {
+	taskId: string;
+	status?: TaskStatus;
+	priority?: TaskPriority;
+	assigneeId?: string | null;
+}
+
 export interface WorkloadResponse {
 	members: Array<MemberWorkload & { user: User }>;
 	summary: WorkloadSummary;
@@ -285,7 +301,8 @@ export interface ChatLimitNotice {
 		| "DAILY_CHAT_QUOTA_EXCEEDED"
 		| "DEMO_CAPACITY_REACHED"
 		| "MESSAGE_TOO_LONG"
-		| "TOO_MANY_ATTACHMENTS";
+		| "TOO_MANY_ATTACHMENTS"
+		| "TOOL_CALL_FAILED";
 	retryAfterSec?: number;
 	resetAt?: string;
 	used?: number;

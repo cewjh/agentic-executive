@@ -12,6 +12,7 @@ import type {
 	UpdateUserInputSchema,
 } from "../../shared/schemas";
 import type {
+	BulkTaskUpdateItem,
 	DeleteUserPreview,
 	MemberWorkload,
 	RecordState,
@@ -23,6 +24,7 @@ import type {
 	User,
 	UserStatus,
 	WorkloadResponse,
+	WorkspaceMemberSummary,
 } from "../../shared/types";
 import {
 	computeMemberWorkload,
@@ -212,6 +214,156 @@ export async function listUsers(
 		.bind(workspaceId)
 		.all<UserRow>();
 	return res.results.map(mapUser);
+}
+
+export async function getMemberStatusSummary(
+	db: D1Database,
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<WorkspaceMemberSummary> {
+	const res = await db
+		.prepare("SELECT status, COUNT(*) AS count FROM users WHERE workspace_id = ? GROUP BY status")
+		.bind(workspaceId)
+		.all<{ status: UserStatus; count: number }>();
+
+	let activeUsers = 0;
+	let archivedUsers = 0;
+	let deletedUsers = 0;
+	for (const row of res.results) {
+		const count = Number(row.count ?? 0);
+		if (row.status === "active") activeUsers += count;
+		else if (row.status === "archived") archivedUsers += count;
+		else if (row.status === "deleted") deletedUsers += count;
+	}
+
+	return {
+		totalUsers: activeUsers + archivedUsers + deletedUsers,
+		activeUsers,
+		archivedUsers,
+		deletedUsers,
+		maxActiveUsers: MAX_WORKSPACE_USERS,
+		remainingUserCapacity: Math.max(0, MAX_WORKSPACE_USERS - activeUsers),
+	};
+}
+
+export async function createUsersBulk(
+	db: D1Database,
+	items: ReadonlyArray<z.infer<typeof CreateUserInputSchema>>,
+	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<{ createdCount: number; users: User[]; auditIds: string[] }> {
+	if (items.length === 0) {
+		return { createdCount: 0, users: [], auditIds: [] };
+	}
+
+	const activeCount = await countActiveUsersInWorkspace(db, workspaceId);
+	if (activeCount + items.length > MAX_WORKSPACE_USERS) {
+		throw new WorkspaceServiceError(409, "WORKSPACE_USER_LIMIT_REACHED");
+	}
+
+	const normalizedEmails: string[] = [];
+	const seenEmails = new Set<string>();
+	for (const item of items) {
+		const normalizedEmail = item.email.trim().toLowerCase();
+		if (seenEmails.has(normalizedEmail)) {
+			throw new WorkspaceServiceError(409, "email_already_exists");
+		}
+		seenEmails.add(normalizedEmail);
+		normalizedEmails.push(normalizedEmail);
+	}
+
+	const placeholders = normalizedEmails.map(() => "?").join(", ");
+	const existing = await db
+		.prepare(
+			`SELECT lower(email) AS email FROM users WHERE workspace_id = ? AND lower(email) IN (${placeholders}) LIMIT 1`,
+		)
+		.bind(workspaceId, ...normalizedEmails)
+		.first<{ email: string }>();
+	if (existing) {
+		throw new WorkspaceServiceError(409, "email_already_exists");
+	}
+
+	const ts = now.toISOString();
+	const users: User[] = [];
+	const auditIds: string[] = [];
+	const stmts: D1PreparedStatement[] = [];
+
+	for (let i = 0; i < items.length; i += 1) {
+		const item = items[i];
+		const normalizedEmail = normalizedEmails[i];
+		if (!item || !normalizedEmail) continue;
+		const id = makeId("u");
+		const user: User = {
+			id,
+			name: item.name,
+			email: normalizedEmail,
+			role: item.role,
+			department: item.department,
+			weeklyCapacityHours: item.weeklyCapacityHours,
+			avatarInitials: deriveInitials(item.name),
+			status: "active",
+			createdAt: ts,
+			updatedAt: ts,
+		};
+		const auditId = makeId("aud");
+		users.push(user);
+		auditIds.push(auditId);
+
+		stmts.push(
+			db
+				.prepare(
+					`INSERT INTO users (id, workspace_id, name, email, role, department, weekly_capacity_hours, avatar_initials, status, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+				)
+				.bind(
+					user.id,
+					workspaceId,
+					user.name,
+					user.email,
+					user.role,
+					user.department,
+					user.weeklyCapacityHours,
+					user.avatarInitials,
+					ts,
+					ts,
+				),
+			db
+				.prepare(
+					`INSERT INTO audit_actions (id, workspace_id, entity_type, entity_id, action, previous_state_json, new_state_json, undone_at, summary_code, summary_params_json, created_at)
+					 VALUES (?, ?, 'user', ?, 'user_create', NULL, ?, NULL, 'team_created_toast', ?, ?)`,
+				)
+				.bind(
+					auditId,
+					workspaceId,
+					user.id,
+					JSON.stringify(user),
+					JSON.stringify({ name: user.name }),
+					ts,
+				),
+		);
+	}
+
+	await db.batch(stmts);
+	return { createdCount: users.length, users, auditIds };
+}
+
+export async function updateTasksBulk(
+	db: D1Database,
+	updates: readonly BulkTaskUpdateItem[],
+	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<{ updatedCount: number; tasks: TaskWithDerived[]; auditIds: string[] }> {
+	const updated: TaskWithDerived[] = [];
+	const auditIds: string[] = [];
+	for (const item of updates) {
+		const patch: z.infer<typeof UpdateTaskInputSchema> = {};
+		if (item.status !== undefined) patch.status = item.status;
+		if (item.priority !== undefined) patch.priority = item.priority;
+		if (item.assigneeId !== undefined) patch.assigneeId = item.assigneeId;
+		const res = await updateTask(db, item.taskId, patch, now, workspaceId);
+		updated.push(res.task);
+		auditIds.push(res.auditId);
+	}
+	return { updatedCount: updated.length, tasks: updated, auditIds };
 }
 
 export async function getUserById(

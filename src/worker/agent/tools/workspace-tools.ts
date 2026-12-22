@@ -1,22 +1,83 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
-import { DEFAULT_WORKSPACE_ID, type Locale } from "../../../shared/constants";
+import {
+	DEFAULT_WORKSPACE_ID,
+	type Locale,
+	MAX_WORKSPACE_TASKS,
+	MAX_WORKSPACE_USERS,
+} from "../../../shared/constants";
 import { TaskPrioritySchema, TaskStatusSchema } from "../../../shared/schemas";
-import type { ReplyLanguageMode } from "../../../shared/types";
+import type { BulkTaskUpdateItem, ReplyLanguageMode } from "../../../shared/types";
 import { computeTaskSummary } from "../../../shared/workload";
 import {
 	createTask,
 	createTasksBulk,
 	createUser,
+	createUsersBulk,
+	getMemberStatusSummary,
 	getUserDeletePreview,
 	getWorkspaceWorkload,
 	listTasks,
 	listUsers,
 	removeUser,
 	updateTask,
+	updateTasksBulk,
 	updateUser,
 } from "../../workspace/service";
 import { buildPostRagLanguageAnchor } from "../prompts";
+
+export const WorkspaceBulkCreateMembersInputSchema = z.object({
+	members: z
+		.array(
+			z.object({
+				name: z.string().min(1).max(120),
+				email: z.email(),
+				role: z.string().min(1).max(120),
+				department: z.string().min(1).max(120),
+				weeklyCapacityHours: z.number().finite().positive().max(168).optional(),
+			}),
+		)
+		.min(1)
+		.max(MAX_WORKSPACE_USERS),
+});
+
+export const WorkspaceBulkUpdateTasksInputSchema = z
+	.object({
+		taskIds: z.array(z.string().min(1)).min(1).max(50).optional(),
+		status: TaskStatusSchema.optional(),
+		priority: TaskPrioritySchema.optional(),
+		assigneeId: z.string().min(1).nullable().optional(),
+		updates: z
+			.array(
+				z
+					.object({
+						taskId: z.string().min(1),
+						status: TaskStatusSchema.optional(),
+						priority: TaskPrioritySchema.optional(),
+						assigneeId: z.string().min(1).nullable().optional(),
+					})
+					.refine(
+						(u) => u.status !== undefined || u.priority !== undefined || u.assigneeId !== undefined,
+						{
+							message: "Each update item requires at least one of status, priority, or assigneeId",
+						},
+					),
+			)
+			.min(1)
+			.max(50)
+			.optional(),
+	})
+	.refine(
+		(v) =>
+			(v.updates !== undefined && v.updates.length > 0) ||
+			(v.taskIds !== undefined &&
+				v.taskIds.length > 0 &&
+				(v.status !== undefined || v.priority !== undefined || v.assigneeId !== undefined)),
+		{
+			message:
+				"Provide either updates[] or taskIds[] with at least one field (status, priority, or assigneeId)",
+		},
+	);
 
 export function createSerialQueue(): <T>(fn: () => Promise<T>) => Promise<T> {
 	let tail: Promise<unknown> = Promise.resolve();
@@ -41,7 +102,7 @@ export function createWorkspaceTools(
 	return {
 		workspace_search: tool({
 			description:
-				"Search Workspace Hub tasks and active team members in one call. Returns human-readable task keys (e.g. ENG-42), overdue flags, active members, and deterministic summary counts (byStatus, byPriority, overdueCount, overdueP0Count, totalEstimatedHours) computed over all matching tasks.",
+				"Search Workspace Hub tasks and active team members in one call. Returns human-readable task keys (e.g. ENG-42), overdue flags, active members, deterministic task summary counts (byStatus, byPriority, overdueCount, overdueP0Count, totalEstimatedHours), and memberSummary (totalUsers, activeUsers, archivedUsers, deletedUsers, maxActiveUsers, remainingUserCapacity).",
 			inputSchema: z.object({
 				q: z.string().max(200).optional(),
 				status: TaskStatusSchema.optional(),
@@ -50,12 +111,19 @@ export function createWorkspaceTools(
 				overdueOnly: z.boolean().optional(),
 			}),
 			execute: async (input) => {
-				const [tasks, users] = await Promise.all([
+				const [tasks, users, memberSummary] = await Promise.all([
 					listTasks(db, input, new Date(), workspaceId),
 					listUsers(db, workspaceId),
+					getMemberStatusSummary(db, workspaceId),
 				]);
 				const summary = computeTaskSummary(tasks);
-				return { tasks: tasks.slice(0, 25), users, summary, languageAnchor: anchor() };
+				return {
+					tasks: tasks.slice(0, 25),
+					users,
+					summary,
+					memberSummary,
+					languageAnchor: anchor(),
+				};
 			},
 		}),
 
@@ -124,8 +192,7 @@ export function createWorkspaceTools(
 		}),
 
 		workspace_manage_member: tool({
-			description:
-				"Create, update, or remove a Workspace Hub team member. Removal is Tier-3 gated with server-computed blast-radius preview.",
+			description: `Create, update, or remove a single Workspace Hub team member (workspace cap: ${MAX_WORKSPACE_USERS} active members total). Prefer workspace_bulk_create_members when adding 2 or more members. Removal is Tier-3 gated with server-computed blast-radius preview.`,
 			inputSchema: z.object({
 				action: z.enum(["create", "update", "remove"]),
 				userId: z.string().optional(),
@@ -190,6 +257,27 @@ export function createWorkspaceTools(
 				}),
 		}),
 
+		workspace_bulk_create_members: tool({
+			description: `Create multiple team members in a single atomic batch call (workspace cap: ${MAX_WORKSPACE_USERS} active members total). Requires Tier-2 user approval before running. Prefer this over calling workspace_manage_member repeatedly when adding 2 or more members.`,
+			inputSchema: WorkspaceBulkCreateMembersInputSchema,
+			execute: async ({ members }) =>
+				enqueueWrite(async () => {
+					const normalized = members.map((m) => ({
+						name: m.name,
+						email: m.email,
+						role: m.role,
+						department: m.department,
+						weeklyCapacityHours: m.weeklyCapacityHours ?? 40,
+					}));
+					const res = await createUsersBulk(db, normalized, new Date(), workspaceId);
+					return {
+						...res,
+						undoScope: "workspace" as const,
+						languageAnchor: anchor(),
+					};
+				}),
+		}),
+
 		workspace_bulk_reassign: tool({
 			description:
 				"Reassign multiple tasks to a target team member (or unassign with null). Requires Tier-2 user approval before running.",
@@ -223,21 +311,9 @@ export function createWorkspaceTools(
 
 		workspace_bulk_update_tasks: tool({
 			description:
-				"Update status, priority, and/or assigneeId for multiple tasks in a single batch call. Requires Tier-2 user approval before running. Prefer this over calling workspace_upsert_task repeatedly for 2+ tasks.",
-			inputSchema: z
-				.object({
-					taskIds: z.array(z.string().min(1)).min(1).max(50),
-					status: TaskStatusSchema.optional(),
-					priority: TaskPrioritySchema.optional(),
-					assigneeId: z.string().min(1).nullable().optional(),
-				})
-				.refine(
-					(v) => v.status !== undefined || v.priority !== undefined || v.assigneeId !== undefined,
-					{
-						message: "At least one field (status, priority, or assigneeId) is required",
-					},
-				),
-			execute: async ({ taskIds, status, priority, assigneeId }) =>
+				"Update status, priority, and/or assigneeId for multiple tasks in a single batch call. Use taskIds[] + fields for a uniform change, or updates[] for per-task different changes (e.g. distributing tasks across different statuses) in one call. Requires Tier-2 user approval before running.",
+			inputSchema: WorkspaceBulkUpdateTasksInputSchema,
+			execute: async ({ taskIds, status, priority, assigneeId, updates }) =>
 				enqueueWrite(async () => {
 					const patch: {
 						status?: typeof status;
@@ -248,18 +324,18 @@ export function createWorkspaceTools(
 					if (priority !== undefined) patch.priority = priority;
 					if (assigneeId !== undefined) patch.assigneeId = assigneeId;
 
-					const updated = [];
-					const auditIds: string[] = [];
-					for (const taskId of taskIds) {
-						const res = await updateTask(db, taskId, patch, new Date(), workspaceId);
-						updated.push(res.task);
-						auditIds.push(res.auditId);
-					}
+					const appliedUpdates: BulkTaskUpdateItem[] =
+						updates && updates.length > 0
+							? updates
+							: (taskIds ?? []).map((taskId) => ({ taskId, ...patch }));
+
+					const res = await updateTasksBulk(db, appliedUpdates, new Date(), workspaceId);
 					return {
-						updatedCount: updated.length,
-						tasks: updated,
-						auditIds,
+						updatedCount: res.updatedCount,
+						tasks: res.tasks,
+						auditIds: res.auditIds,
 						patch,
+						updates: appliedUpdates,
 						undoScope: "workspace" as const,
 						languageAnchor: anchor(),
 					};
@@ -267,8 +343,7 @@ export function createWorkspaceTools(
 		}),
 
 		workspace_bulk_create_tasks: tool({
-			description:
-				"Create multiple tasks in a single atomic batch call. Requires Tier-2 user approval before running. Prefer this over calling workspace_upsert_task repeatedly when creating 2 or more tasks.",
+			description: `Create multiple tasks in a single atomic batch call (workspace cap: ${MAX_WORKSPACE_TASKS} active tasks total). Requires Tier-2 user approval before running. Prefer this over calling workspace_upsert_task repeatedly when creating 2 or more tasks.`,
 			inputSchema: z.object({
 				tasks: z
 					.array(
