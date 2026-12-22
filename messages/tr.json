@@ -378,6 +378,7 @@
 	"chat_hitl_bulk_bar_confirm_all": "Tümünü onayla ({count})",
 	"chat_hitl_bulk_bar_decline_all": "Tümünü reddet",
 	"chat_hitl_bulk_bar_tier3_zero_impact": "Etkilenen aktif görev veya gecikmiş P0 yok.",
+	"chat_hitl_bulk_bar_tier3_unknown_impact": "Etki önizlemesi alınamadı — her öğeyi inceleyin",
 	"chat_hitl_bulk_bar_tier3_chunks": "{count} dizinlenmiş parça",
 	"chat_hitl_bulk_bar_tier3_irreversible": "Geri alınamaz işlem içeriyor",
 	"chat_hitl_bulk_bar_tier3_ack": "{count} yüksek etkili işlemin toplam etkisini inceledim",

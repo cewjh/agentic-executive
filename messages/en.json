@@ -378,6 +378,7 @@
 	"chat_hitl_bulk_bar_confirm_all": "Confirm all ({count})",
 	"chat_hitl_bulk_bar_decline_all": "Decline all",
 	"chat_hitl_bulk_bar_tier3_zero_impact": "No active tasks or overdue P0s affected.",
+	"chat_hitl_bulk_bar_tier3_unknown_impact": "Impact preview unavailable — review each item",
 	"chat_hitl_bulk_bar_tier3_chunks": "{count} indexed chunk(s)",
 	"chat_hitl_bulk_bar_tier3_irreversible": "Includes irreversible action",
 	"chat_hitl_bulk_bar_tier3_ack": "I reviewed the combined impact of all {count} high-impact actions",

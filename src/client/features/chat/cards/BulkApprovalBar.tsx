@@ -20,6 +20,7 @@ export interface Tier3AggregateImpact {
 	totalOverdueP0: number;
 	totalDocChunks: number;
 	hasIrreversible: boolean;
+	hasUnknownImpact: boolean;
 	requiresExplicitCheck: boolean;
 }
 
@@ -29,6 +30,7 @@ export function aggregateTier3Impact(items: readonly PendingApprovalItem[]): Tie
 	let totalOverdueP0 = 0;
 	let totalDocChunks = 0;
 	let hasIrreversible = false;
+	let hasUnknownImpact = false;
 
 	for (const item of items) {
 		if (item.toolName === "kb_delete_item") {
@@ -46,6 +48,11 @@ export function aggregateTier3Impact(items: readonly PendingApprovalItem[]): Tie
 
 		if (item.rawInput.mode === "hard_delete" || item.payload?.params?.mode === "hard_delete") {
 			hasIrreversible = true;
+		}
+
+		const hasPreview = Boolean(item.payload?.preview && typeof item.payload.preview === "object");
+		if (!hasPreview) {
+			hasUnknownImpact = true;
 		}
 
 		const preview = (item.payload?.preview ?? null) as Partial<DeleteUserPreview> | null;
@@ -68,16 +75,22 @@ export function aggregateTier3Impact(items: readonly PendingApprovalItem[]): Tie
 		totalOverdueP0 += overdueP0;
 	}
 
+	const roundedEstimatedHours = Math.round(totalEstimatedHours * 10) / 10;
 	const requiresExplicitCheck =
-		totalActiveTasks > 0 || totalOverdueP0 > 0 || totalDocChunks > 0 || hasIrreversible;
+		totalActiveTasks > 0 ||
+		totalOverdueP0 > 0 ||
+		totalDocChunks > 0 ||
+		hasIrreversible ||
+		hasUnknownImpact;
 
 	return {
 		count: items.length,
 		totalActiveTasks,
-		totalEstimatedHours,
+		totalEstimatedHours: roundedEstimatedHours,
 		totalOverdueP0,
 		totalDocChunks,
 		hasIrreversible,
+		hasUnknownImpact,
 		requiresExplicitCheck,
 	};
 }
@@ -172,6 +185,9 @@ export function BulkApprovalBar({ tier, items, onRespondAll }: BulkApprovalBarPr
 							)}
 							{impact.hasIrreversible && (
 								<Badge tone="danger">{m.chat_hitl_bulk_bar_tier3_irreversible()}</Badge>
+							)}
+							{impact.hasUnknownImpact && (
+								<Badge tone="danger">{m.chat_hitl_bulk_bar_tier3_unknown_impact()}</Badge>
 							)}
 						</>
 					)}

@@ -69,7 +69,7 @@ export async function evaluateToolHitlPolicy(
 		}
 
 		case "workspace_bulk_update_tasks": {
-			if (Array.isArray(input.updates)) {
+			if (Array.isArray(input.updates) && input.updates.length > 0) {
 				const updates = input.updates
 					.filter(
 						(item): item is Record<string, unknown> =>

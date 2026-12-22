@@ -324,17 +324,17 @@ export function createWorkspaceTools(
 					if (priority !== undefined) patch.priority = priority;
 					if (assigneeId !== undefined) patch.assigneeId = assigneeId;
 
-					const appliedUpdates: BulkTaskUpdateItem[] =
-						updates && updates.length > 0
-							? updates
-							: (taskIds ?? []).map((taskId) => ({ taskId, ...patch }));
+					const isHeterogeneous = Boolean(updates && updates.length > 0);
+					const appliedUpdates: BulkTaskUpdateItem[] = isHeterogeneous
+						? (updates ?? [])
+						: (taskIds ?? []).map((taskId) => ({ taskId, ...patch }));
 
 					const res = await updateTasksBulk(db, appliedUpdates, new Date(), workspaceId);
 					return {
 						updatedCount: res.updatedCount,
 						tasks: res.tasks,
 						auditIds: res.auditIds,
-						patch,
+						patch: isHeterogeneous ? {} : patch,
 						updates: appliedUpdates,
 						undoScope: "workspace" as const,
 						languageAnchor: anchor(),

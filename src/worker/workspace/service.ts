@@ -342,7 +342,14 @@ export async function createUsersBulk(
 		);
 	}
 
-	await db.batch(stmts);
+	try {
+		await db.batch(stmts);
+	} catch (err) {
+		if (isUniqueConstraintError(err)) {
+			throw new WorkspaceServiceError(409, "email_already_exists");
+		}
+		throw err;
+	}
 	return { createdCount: users.length, users, auditIds };
 }
 

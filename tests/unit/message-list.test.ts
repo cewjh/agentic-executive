@@ -413,6 +413,7 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 			totalOverdueP0: 0,
 			totalDocChunks: 0,
 			hasIrreversible: false,
+			hasUnknownImpact: false,
 			requiresExplicitCheck: false,
 		});
 
@@ -428,11 +429,28 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 					params: { activeTaskCount: 3, overdueP0Count: 1, mode: "hard_delete" },
 					preview: {
 						activeTaskCount: 3,
-						totalEstimatedHours: 24,
+						totalEstimatedHours: 1.2,
 						overdueP0Tasks: [{ id: "t-eng-42" }],
 					},
 				},
 				rawInput: { action: "remove", userId: "u-deniz", mode: "hard_delete" },
+			},
+			{
+				approvalId: "ap-3b",
+				toolCallId: "tc-3b",
+				toolName: "workspace_manage_member",
+				tier: 3,
+				payload: {
+					tier: 3,
+					code: "hitl_remove_member_impact",
+					params: { activeTaskCount: 1, overdueP0Count: 0, mode: "archive_only" },
+					preview: {
+						activeTaskCount: 1,
+						totalEstimatedHours: 2.4,
+						overdueP0Tasks: [],
+					},
+				},
+				rawInput: { action: "remove", userId: "u-mert", mode: "archive_only" },
 			},
 			{
 				approvalId: "ap-4",
@@ -449,12 +467,52 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 			},
 		];
 		expect(aggregateTier3Impact(highImpact)).toEqual({
-			count: 2,
-			totalActiveTasks: 3,
-			totalEstimatedHours: 24,
+			count: 3,
+			totalActiveTasks: 4,
+			totalEstimatedHours: 3.6,
 			totalOverdueP0: 1,
 			totalDocChunks: 12,
 			hasIrreversible: true,
+			hasUnknownImpact: false,
+			requiresExplicitCheck: true,
+		});
+
+		const unknownPreview: PendingApprovalItem[] = [
+			{
+				approvalId: "ap-u1",
+				toolCallId: "tc-u1",
+				toolName: "workspace_manage_member",
+				tier: 3,
+				payload: {
+					tier: 3,
+					code: "hitl_remove_member_impact",
+					params: { activeTaskCount: 0, overdueP0Count: 0, mode: "archive_only" },
+					preview: null,
+				},
+				rawInput: { action: "remove", userId: "u-1", mode: "archive_only" },
+			},
+			{
+				approvalId: "ap-u2",
+				toolCallId: "tc-u2",
+				toolName: "workspace_manage_member",
+				tier: 3,
+				payload: {
+					tier: 3,
+					code: "hitl_remove_member_impact",
+					params: { activeTaskCount: 0, overdueP0Count: 0, mode: "archive_only" },
+					preview: { activeTaskCount: 0, totalEstimatedHours: 0, overdueP0Tasks: [] },
+				},
+				rawInput: { action: "remove", userId: "u-2", mode: "archive_only" },
+			},
+		];
+		expect(aggregateTier3Impact(unknownPreview)).toEqual({
+			count: 2,
+			totalActiveTasks: 0,
+			totalEstimatedHours: 0,
+			totalOverdueP0: 0,
+			totalDocChunks: 0,
+			hasIrreversible: false,
+			hasUnknownImpact: true,
 			requiresExplicitCheck: true,
 		});
 	});
@@ -566,7 +624,49 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 		expect(t3HighHtml).toContain('type="checkbox"');
 		expect(t3HighHtml).toContain("I reviewed the combined impact of all 2 high-impact actions");
 		expect(t3HighHtml).toContain("Includes irreversible action");
-		expect(t3HighHtml).toContain("Confirm all (2)");
+		expect(t3HighHtml).toMatch(/disabled=""[^>]*>Confirm all \(2\)</);
+
+		const unknownPreviewTier3 = {
+			id: "m-two-t3-unknown",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_manage_member",
+					toolCallId: "ru1",
+					state: "approval-requested",
+					input: { action: "remove", userId: "u-1", mode: "archive_only" },
+					approval: {
+						id: "ap-ru1",
+						reason: JSON.stringify({
+							tier: 3,
+							code: "hitl_remove_member_impact",
+							params: { activeTaskCount: 0, overdueP0Count: 0, mode: "archive_only" },
+							preview: null,
+						}),
+					},
+				},
+				{
+					type: "tool-workspace_manage_member",
+					toolCallId: "ru2",
+					state: "approval-requested",
+					input: { action: "remove", userId: "u-2", mode: "archive_only" },
+					approval: {
+						id: "ap-ru2",
+						reason: JSON.stringify({
+							tier: 3,
+							code: "hitl_remove_member_impact",
+							params: { activeTaskCount: 0, overdueP0Count: 0, mode: "archive_only" },
+							preview: { activeTaskCount: 0, totalEstimatedHours: 0, overdueP0Tasks: [] },
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+		const t3UnknownHtml = renderMessages([unknownPreviewTier3]);
+		expect(t3UnknownHtml).toContain("Impact preview unavailable");
+		expect(t3UnknownHtml).not.toContain("No active tasks or overdue P0s affected.");
+		expect(t3UnknownHtml).toContain('type="checkbox"');
+		expect(t3UnknownHtml).toMatch(/disabled=""[^>]*>Confirm all \(2\)</);
 
 		const zeroImpactTier3 = {
 			id: "m-two-t3-zero",
@@ -607,6 +707,8 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 		const t3ZeroHtml = renderMessages([zeroImpactTier3]);
 		expect(t3ZeroHtml).toContain("No active tasks or overdue P0s affected.");
 		expect(t3ZeroHtml).not.toContain('type="checkbox"');
+		expect(t3ZeroHtml).toContain("Confirm all (2)");
+		expect(t3ZeroHtml).not.toMatch(/disabled=""[^>]*>Confirm all \(2\)</);
 	});
 
 	it("renders PlanPreviewCard for workspace_bulk_create_members and heterogeneous workspace_bulk_update_tasks", () => {

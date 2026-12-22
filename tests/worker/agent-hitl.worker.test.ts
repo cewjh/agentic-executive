@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { SpanStatusCode } from "@opentelemetry/api";
 import { simulateReadableStream, stepCountIs, streamText, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +10,10 @@ import migration0003Sql from "../../migrations/0003_task_key_counter.sql?raw";
 import migration0004Sql from "../../migrations/0004_workspace_isolation.sql?raw";
 import { getEnabledPluginTools, setPluginEnabled } from "../../src/plugins/registry";
 import { DEFAULT_WORKSPACE_ID } from "../../src/shared/constants";
+import {
+	isToolApprovalFrame,
+	recordTelemetryError,
+} from "../../src/worker/agent/executive-chat-agent";
 import { evaluateToolHitlPolicy } from "../../src/worker/agent/hitl-policy";
 import { prepareAgentStep } from "../../src/worker/agent/prompts";
 import { seedDemoData } from "../../src/worker/db/seed";
@@ -924,5 +929,51 @@ describe("Agent plugin tools, chat attachments & AI SDK v7 HITL handshake", () =
 		expect(hetRes.tasks.find((t) => t.id === `${DEFAULT_WORKSPACE_ID}-t-ops-09`)?.status).toBe(
 			"done",
 		);
+	});
+
+	it("detects cf_agent_tool_approval frames for serialization and records bounded ERROR telemetry spans", () => {
+		expect(
+			isToolApprovalFrame(
+				JSON.stringify({
+					type: "cf_agent_tool_approval",
+					toolCallId: "tc-1",
+					approvalId: "ap-1",
+					approved: true,
+				}),
+			),
+		).toBe(true);
+		expect(isToolApprovalFrame(JSON.stringify({ type: "cf_agent_chat_clear" }))).toBe(false);
+		expect(isToolApprovalFrame("{invalid-json cf_agent_tool_approval")).toBe(false);
+		expect(isToolApprovalFrame(new ArrayBuffer(4))).toBe(false);
+
+		const setStatusSpy = vi.fn();
+		const endSpy = vi.fn();
+		const startSpanSpy = vi.fn(() => ({
+			setStatus: setStatusSpy,
+			end: endSpy,
+		}));
+		const fakeTelemetry = {
+			enabled: true,
+			tracer: null,
+			integration: null,
+			flush: async () => {},
+			withAttributes: <T>(_attrs: unknown, fn: () => T) => fn(),
+			startSpan: startSpanSpy,
+		} as unknown as Parameters<typeof recordTelemetryError>[0];
+
+		const longMessage = `MALFORMED_FUNCTION_CALL:${"x".repeat(400)}`;
+		recordTelemetryError(fakeTelemetry, "agent.step_finish_error", longMessage, {
+			finishReason: "error",
+			stepNumber: 2,
+		});
+		expect(startSpanSpy).toHaveBeenCalledWith("agent.step_finish_error", {
+			finishReason: "error",
+			stepNumber: 2,
+		});
+		expect(setStatusSpy).toHaveBeenCalledTimes(1);
+		const statusArg = setStatusSpy.mock.calls[0]?.[0] as { code: number; message: string };
+		expect(statusArg.code).toBe(SpanStatusCode.ERROR);
+		expect(statusArg.message.length).toBe(300);
+		expect(endSpy).toHaveBeenCalledTimes(1);
 	});
 });

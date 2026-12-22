@@ -1,7 +1,7 @@
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import { pipeJsonRender } from "@json-render/core";
 import { SpanStatusCode } from "@opentelemetry/api";
-import type { Connection, ConnectionContext } from "agents";
+import type { AgentContext, Connection, ConnectionContext } from "agents";
 import {
 	convertToModelMessages,
 	createUIMessageStream,
@@ -32,6 +32,7 @@ import { evaluateToolHitlPolicy } from "./hitl-policy";
 import { buildSystemPrompt, prepareAgentStep } from "./prompts";
 import { createKbTools } from "./tools/kb-tools";
 import { createRenderUiTool } from "./tools/ui-tools";
+import { createSerialQueue } from "./tools/workspace-tools";
 
 const ATTACHMENT_MARKER_COUNT_RE = /\[Attachment:/g;
 const ATTACHMENT_MARKER_LINE_RE = /\[Attachment:[^\]]*\]/g;
@@ -42,7 +43,19 @@ function isUpstreamCapacityError(err: unknown): boolean {
 	return /\b429\b|rate[-_\s]?limit|resource_exhausted|quota exceeded|too many requests/i.test(msg);
 }
 
-function recordTelemetryError(
+export function isToolApprovalFrame(message: unknown): boolean {
+	if (typeof message !== "string" || !message.includes("cf_agent_tool_approval")) {
+		return false;
+	}
+	try {
+		const parsed = JSON.parse(message) as { type?: unknown };
+		return parsed?.type === "cf_agent_tool_approval";
+	} catch {
+		return false;
+	}
+}
+
+export function recordTelemetryError(
 	telemetry: ReturnType<typeof createWorkerTelemetry>,
 	name: string,
 	message: string,
@@ -63,8 +76,20 @@ function recordTelemetryError(
  */
 export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 	override chatStreamStallTimeoutMs = 60_000;
+	private readonly enqueueApprovalFrame = createSerialQueue();
 	private clientIp = "unknown";
 	private lastExpiryCheckMs = 0;
+
+	constructor(ctx: AgentContext, env: Env) {
+		super(ctx, env);
+		const baseOnMessage = this.onMessage.bind(this);
+		this.onMessage = async (connection, message) => {
+			if (isToolApprovalFrame(message)) {
+				return this.enqueueApprovalFrame(async () => baseOnMessage(connection, message));
+			}
+			return baseOnMessage(connection, message);
+		};
+	}
 
 	override initialState: ExecutiveAgentState = {
 		locale: "en",
