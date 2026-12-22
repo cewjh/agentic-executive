@@ -184,8 +184,11 @@ function AssistantMessageRow({
 
 	const pendingTier2: PendingApprovalItem[] = [];
 	const pendingTier3: PendingApprovalItem[] = [];
-	for (const part of msg.parts) {
-		if (!isToolUIPart(part)) continue;
+	let lastPendingTier2PartIndex = -1;
+	let lastPendingTier3PartIndex = -1;
+	for (let partIndex = 0; partIndex < msg.parts.length; partIndex += 1) {
+		const part = msg.parts[partIndex];
+		if (!part || !isToolUIPart(part)) continue;
 		if (getToolPartState(part) !== "waiting-approval") continue;
 		const approval = getToolApproval(part);
 		if (!approval) continue;
@@ -216,8 +219,10 @@ function AssistantMessageRow({
 		};
 		if (isTier3) {
 			pendingTier3.push(entry);
+			lastPendingTier3PartIndex = partIndex;
 		} else {
 			pendingTier2.push(entry);
+			lastPendingTier2PartIndex = partIndex;
 		}
 	}
 
@@ -235,8 +240,6 @@ function AssistantMessageRow({
 	const bodyBlocks: React.ReactNode[] = [];
 	let textOrdinal = 0;
 	let reasonOrdinal = 0;
-	let renderedTier2Bar = false;
-	let renderedTier3Bar = false;
 
 	for (let partIndex = 0; partIndex < msg.parts.length; partIndex += 1) {
 		const part = msg.parts[partIndex];
@@ -338,18 +341,6 @@ function AssistantMessageRow({
 									: "done";
 
 				if (isTier3) {
-					if (state === "waiting-approval" && !renderedTier3Bar && pendingTier3.length >= 2) {
-						renderedTier3Bar = true;
-						const tier3Key = pendingTier3.map((it) => it.approvalId).join("|");
-						bodyBlocks.push(
-							<BulkApprovalBar
-								key={`${msg.id}-bulk-bar-t3-${tier3Key}`}
-								tier={3}
-								items={pendingTier3}
-								onRespondAll={handleBatchRespond}
-							/>,
-						);
-					}
 					bodyBlocks.push(
 						<DestructiveImpactCard
 							key={`${msg.id}-hitl-${toolCallId}`}
@@ -361,19 +352,18 @@ function AssistantMessageRow({
 							onRespond={(approved) => onApproveTool(approval.id, approved)}
 						/>,
 					);
-				} else {
-					if (state === "waiting-approval" && !renderedTier2Bar && pendingTier2.length >= 2) {
-						renderedTier2Bar = true;
-						const tier2Key = pendingTier2.map((it) => it.approvalId).join("|");
+					if (partIndex === lastPendingTier3PartIndex && pendingTier3.length >= 2) {
+						const tier3Key = pendingTier3.map((it) => it.approvalId).join("|");
 						bodyBlocks.push(
 							<BulkApprovalBar
-								key={`${msg.id}-bulk-bar-t2-${tier2Key}`}
-								tier={2}
-								items={pendingTier2}
+								key={`${msg.id}-bulk-bar-t3-${tier3Key}`}
+								tier={3}
+								items={pendingTier3}
 								onRespondAll={handleBatchRespond}
 							/>,
 						);
 					}
+				} else {
 					bodyBlocks.push(
 						<PlanPreviewCard
 							key={`${msg.id}-hitl-${toolCallId}`}
@@ -386,6 +376,17 @@ function AssistantMessageRow({
 							onRespond={(approved) => onApproveTool(approval.id, approved)}
 						/>,
 					);
+					if (partIndex === lastPendingTier2PartIndex && pendingTier2.length >= 2) {
+						const tier2Key = pendingTier2.map((it) => it.approvalId).join("|");
+						bodyBlocks.push(
+							<BulkApprovalBar
+								key={`${msg.id}-bulk-bar-t2-${tier2Key}`}
+								tier={2}
+								items={pendingTier2}
+								onRespondAll={handleBatchRespond}
+							/>,
+						);
+					}
 				}
 			}
 

@@ -575,6 +575,7 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 			],
 		} as unknown as UIMessage;
 		const twoTier2Html = renderMessages([twoTier2]);
+		expect(twoTier2Html).toContain("sticky bottom-2");
 		expect(twoTier2Html).toContain("2 pending plan approvals");
 		expect(twoTier2Html).toContain("Approve all (2)");
 		expect(twoTier2Html).toContain("Decline all");
@@ -620,11 +621,15 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 			],
 		} as unknown as UIMessage;
 		const t3HighHtml = renderMessages([highImpactTier3]);
+		expect(t3HighHtml).toContain("sticky bottom-2");
 		expect(t3HighHtml).toContain("2 high-impact approvals pending");
-		expect(t3HighHtml).toContain('type="checkbox"');
-		expect(t3HighHtml).toContain("I reviewed the combined impact of all 2 high-impact actions");
+		expect(t3HighHtml).not.toContain('type="checkbox"');
+		expect(t3HighHtml).toContain(
+			"High-impact batch — applies to all 2 items immediately and may not be reversible.",
+		);
 		expect(t3HighHtml).toContain("Includes irreversible action");
-		expect(t3HighHtml).toMatch(/disabled=""[^>]*>Confirm all \(2\)</);
+		expect(t3HighHtml).toContain("Confirm all (2)");
+		expect(t3HighHtml).not.toMatch(/disabled=""[^>]*>Confirm all \(2\)</);
 
 		const unknownPreviewTier3 = {
 			id: "m-two-t3-unknown",
@@ -665,8 +670,9 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 		const t3UnknownHtml = renderMessages([unknownPreviewTier3]);
 		expect(t3UnknownHtml).toContain("Impact preview unavailable");
 		expect(t3UnknownHtml).not.toContain("No active tasks or overdue P0s affected.");
-		expect(t3UnknownHtml).toContain('type="checkbox"');
-		expect(t3UnknownHtml).toMatch(/disabled=""[^>]*>Confirm all \(2\)</);
+		expect(t3UnknownHtml).not.toContain('type="checkbox"');
+		expect(t3UnknownHtml).toContain("Confirm all (2)");
+		expect(t3UnknownHtml).not.toMatch(/disabled=""[^>]*>Confirm all \(2\)</);
 
 		const zeroImpactTier3 = {
 			id: "m-two-t3-zero",

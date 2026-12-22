@@ -381,7 +381,7 @@
 	"chat_hitl_bulk_bar_tier3_unknown_impact": "Etki önizlemesi alınamadı — her öğeyi inceleyin",
 	"chat_hitl_bulk_bar_tier3_chunks": "{count} dizinlenmiş parça",
 	"chat_hitl_bulk_bar_tier3_irreversible": "Geri alınamaz işlem içeriyor",
-	"chat_hitl_bulk_bar_tier3_ack": "{count} yüksek etkili işlemin toplam etkisini inceledim",
+	"chat_hitl_bulk_bar_tier3_warning": "Yüksek etkili toplu işlem — {count} öğenin tamamına anında uygulanır ve bazıları geri alınamayabilir.",
 	"chat_hitl_remove_title": "Üye kaldırmayı onayla",
 	"chat_hitl_remove_summary": "Hedef mod: {mode}. Onaylamadan önce etkilenen görevleri inceleyin.",
 	"chat_hitl_remove_approve": "Kaldırmayı onayla",

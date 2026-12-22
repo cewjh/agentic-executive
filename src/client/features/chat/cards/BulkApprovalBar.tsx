@@ -1,5 +1,5 @@
 import { Checks, ShieldWarning } from "@phosphor-icons/react";
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { DeleteUserPreview, HitlApprovalPayload } from "../../../../shared/types";
 import { Badge, Button } from "../../../components/ui";
 import * as m from "../../../paraglide/messages.js";
@@ -102,16 +102,13 @@ export interface BulkApprovalBarProps {
 }
 
 /**
- * Risk-aware bulk HITL approval bar.
+ * Risk-aware sticky bulk HITL approval bar.
  * - Never merges Tier 2 and Tier 3 into one shared approve action.
- * - For Tier 3, renders a Unified Aggregate Impact Summary and gates Confirm All
- *   behind an explicit unchecked checkbox whenever blast radius > 0 or irreversible.
- * - Never auto-focuses destructive confirm buttons (Invariant #15).
+ * - For Tier 3, renders a Unified Aggregate Impact Summary and a firmer warning
+ *   while allowing instant 1-click Confirm All (never auto-focused, Invariant #15).
  */
 export function BulkApprovalBar({ tier, items, onRespondAll }: BulkApprovalBarProps) {
 	const [submitting, setSubmitting] = useState(false);
-	const [acknowledged, setAcknowledged] = useState(false);
-	const ackCheckboxId = useId();
 
 	const approvalIds = items.map((item) => item.approvalId);
 
@@ -121,11 +118,9 @@ export function BulkApprovalBar({ tier, items, onRespondAll }: BulkApprovalBarPr
 
 	const isTier3 = tier === 3;
 	const impact = isTier3 ? aggregateTier3Impact(items) : null;
-	const confirmDisabled = submitting || Boolean(impact?.requiresExplicitCheck && !acknowledged);
 
 	const handleBulkRespond = (approved: boolean) => {
 		if (submitting) return;
-		if (approved && impact?.requiresExplicitCheck && !acknowledged) return;
 		setSubmitting(true);
 		onRespondAll(approvalIds, approved);
 	};
@@ -134,11 +129,12 @@ export function BulkApprovalBar({ tier, items, onRespondAll }: BulkApprovalBarPr
 		return (
 			<section
 				aria-label={m.chat_hitl_bulk_bar_tier3_title({ count: impact.count })}
-				className="flex flex-col gap-2.5 overflow-hidden rounded-[10px] border p-3.5"
+				className="sticky bottom-2 z-10 flex flex-col gap-2.5 overflow-hidden rounded-[10px] border p-3.5"
 				style={{
-					backgroundColor: "var(--status-danger-soft)",
-					borderColor: "color-mix(in oklch, var(--status-danger) 30%, var(--border-hairline))",
+					backgroundColor: "color-mix(in oklch, var(--status-danger) 10%, var(--bg-surface))",
+					borderColor: "color-mix(in oklch, var(--status-danger) 35%, var(--border-hairline))",
 					borderLeft: "var(--hitl-tier3-rail)",
+					boxShadow: "0 4px 16px -4px rgba(0, 0, 0, 0.14)",
 				}}
 			>
 				<div className="flex flex-wrap items-center justify-between gap-2">
@@ -193,22 +189,9 @@ export function BulkApprovalBar({ tier, items, onRespondAll }: BulkApprovalBarPr
 					)}
 				</div>
 
-				{impact.requiresExplicitCheck && (
-					<label
-						htmlFor={ackCheckboxId}
-						className="flex cursor-pointer items-start gap-2 text-[12px]"
-						style={{ color: "var(--ink-primary)" }}
-					>
-						<input
-							id={ackCheckboxId}
-							type="checkbox"
-							checked={acknowledged}
-							onChange={(e) => setAcknowledged(e.target.checked)}
-							className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--status-danger)]"
-						/>
-						<span>{m.chat_hitl_bulk_bar_tier3_ack({ count: impact.count })}</span>
-					</label>
-				)}
+				<p className="text-[12px] font-medium" style={{ color: "var(--status-danger)" }}>
+					{m.chat_hitl_bulk_bar_tier3_warning({ count: impact.count })}
+				</p>
 
 				<div className="flex flex-wrap justify-end gap-2">
 					<Button
@@ -222,7 +205,7 @@ export function BulkApprovalBar({ tier, items, onRespondAll }: BulkApprovalBarPr
 					<Button
 						size="sm"
 						variant="danger"
-						disabled={confirmDisabled}
+						disabled={submitting}
 						onClick={() => handleBulkRespond(true)}
 					>
 						{m.chat_hitl_bulk_bar_confirm_all({ count: impact.count })}
@@ -235,11 +218,12 @@ export function BulkApprovalBar({ tier, items, onRespondAll }: BulkApprovalBarPr
 	return (
 		<section
 			aria-label={m.chat_hitl_bulk_bar_tier2_title({ count: items.length })}
-			className="flex flex-wrap items-center justify-between gap-2.5 rounded-[10px] border px-3.5 py-2.5"
+			className="sticky bottom-2 z-10 flex flex-wrap items-center justify-between gap-2.5 rounded-[10px] border px-3.5 py-2.5"
 			style={{
 				backgroundColor: "var(--bg-surface)",
 				borderColor: "var(--border-hairline)",
 				borderLeft: "var(--hitl-tier2-rail)",
+				boxShadow: "0 4px 16px -4px rgba(0, 0, 0, 0.14)",
 			}}
 		>
 			<div className="flex items-center gap-2">

@@ -381,7 +381,7 @@
 	"chat_hitl_bulk_bar_tier3_unknown_impact": "Impact preview unavailable — review each item",
 	"chat_hitl_bulk_bar_tier3_chunks": "{count} indexed chunk(s)",
 	"chat_hitl_bulk_bar_tier3_irreversible": "Includes irreversible action",
-	"chat_hitl_bulk_bar_tier3_ack": "I reviewed the combined impact of all {count} high-impact actions",
+	"chat_hitl_bulk_bar_tier3_warning": "High-impact batch — applies to all {count} items immediately and may not be reversible.",
 	"chat_hitl_remove_title": "Confirm member removal",
 	"chat_hitl_remove_summary": "Target mode: {mode}. Review affected tasks before confirming.",
 	"chat_hitl_remove_approve": "Confirm removal",
