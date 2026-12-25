@@ -57,8 +57,7 @@ export function aggregateTier3Impact(items: readonly PendingApprovalItem[]): Tie
 		if (
 			!hasPreview ||
 			(item.toolName === "workspace_bulk_remove_members" &&
-				typeof preview?.missingPreviewCount === "number" &&
-				preview.missingPreviewCount > 0)
+				(typeof preview?.missingPreviewCount !== "number" || preview.missingPreviewCount > 0))
 		) {
 			hasUnknownImpact = true;
 		}

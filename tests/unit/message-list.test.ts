@@ -866,6 +866,75 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 		expect(waitHtml).toContain("Confirm removal (3)");
 		expect(waitHtml).toContain("ENG-42");
 
+		const partialPreviewMsg = {
+			id: "m-bulk-remove-partial",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_bulk_remove_members",
+					toolCallId: "call-brm-partial",
+					state: "approval-requested",
+					input: { userIds: ["u-1", "u-missing"], mode: "archive_only" },
+					approval: {
+						id: "ap-brm-partial",
+						reason: JSON.stringify({
+							tier: 3,
+							code: "hitl_bulk_remove_members_impact",
+							params: { count: 2, mode: "archive_only", activeTaskCount: 0, overdueP0Count: 0 },
+							preview: {
+								members: [
+									{
+										id: "u-1",
+										name: "Berkay Demir",
+										activeTaskCount: 0,
+										totalEstimatedHours: 0,
+										overdueP0Count: 0,
+									},
+									{
+										id: "u-missing",
+										name: "u-missing",
+										activeTaskCount: 0,
+										totalEstimatedHours: 0,
+										overdueP0Count: 0,
+									},
+								],
+								activeTaskCount: 0,
+								totalEstimatedHours: 0,
+								overdueP0Tasks: [],
+								missingPreviewCount: 1,
+							},
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+		expect(renderMessages([partialPreviewMsg])).toContain("Impact preview unavailable");
+
+		const nullPreviewMsg = {
+			id: "m-bulk-remove-null",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-workspace_bulk_remove_members",
+					toolCallId: "call-brm-null",
+					state: "approval-requested",
+					input: { userIds: ["u-1", "u-2"], mode: "archive_only" },
+					approval: {
+						id: "ap-brm-null",
+						reason: JSON.stringify({
+							tier: 3,
+							code: "hitl_bulk_remove_members_impact",
+							params: { count: 2, mode: "archive_only", activeTaskCount: 0, overdueP0Count: 0 },
+							preview: null,
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+		const nullPreviewHtml = renderMessages([nullPreviewMsg]);
+		expect(nullPreviewHtml).toContain("Impact preview unavailable");
+		expect(nullPreviewHtml).not.toContain("0 active tasks");
+
 		const doneMsg = {
 			id: "m-bulk-remove-done",
 			role: "assistant",

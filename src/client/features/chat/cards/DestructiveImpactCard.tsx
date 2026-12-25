@@ -63,7 +63,14 @@ export function DestructiveImpactCard({
 		: null;
 	const rawUserIds =
 		isBulkRemoveMembers && Array.isArray(rawInput.userIds)
-			? [...new Set(rawInput.userIds.filter((x): x is string => typeof x === "string"))]
+			? [
+					...new Set(
+						rawInput.userIds
+							.filter((x): x is string => typeof x === "string")
+							.map((x) => x.trim())
+							.filter(Boolean),
+					),
+				]
 			: [];
 	const bulkMembers =
 		isBulkRemoveMembers && Array.isArray(bulkPreview?.members) && bulkPreview.members.length > 0
@@ -99,7 +106,14 @@ export function DestructiveImpactCard({
 	const impactOverdueP0 = isBulkRemoveMembers
 		? (bulkPreview?.overdueP0Tasks ?? [])
 		: (preview?.overdueP0Tasks ?? []);
-	const showImpactBlock = (isRemoveMember && preview) || (isBulkRemoveMembers && bulkPreview);
+	const hasMissingBulkPreview =
+		isBulkRemoveMembers &&
+		(!bulkPreview ||
+			typeof bulkPreview.missingPreviewCount !== "number" ||
+			bulkPreview.missingPreviewCount > 0);
+	const showImpactBlock =
+		(isRemoveMember && Boolean(preview)) ||
+		(isBulkRemoveMembers && (Boolean(bulkPreview) || hasMissingBulkPreview));
 
 	return (
 		<article
@@ -190,16 +204,23 @@ export function DestructiveImpactCard({
 						}}
 					>
 						<div className="flex flex-wrap gap-2">
-							<Badge tone="neutral" mono>
-								{m.delete_member_blast_tasks({ count: impactActiveTasks })}
-							</Badge>
-							<Badge tone="neutral" mono>
-								{m.delete_member_blast_hours({ hours: impactHours })}
-							</Badge>
+							{(!isBulkRemoveMembers || Boolean(bulkPreview)) && (
+								<>
+									<Badge tone="neutral" mono>
+										{m.delete_member_blast_tasks({ count: impactActiveTasks })}
+									</Badge>
+									<Badge tone="neutral" mono>
+										{m.delete_member_blast_hours({ hours: impactHours })}
+									</Badge>
+								</>
+							)}
 							{impactOverdueP0.length > 0 && (
 								<Badge tone="danger" mono>
 									{m.delete_member_blast_p0({ count: impactOverdueP0.length })}
 								</Badge>
+							)}
+							{hasMissingBulkPreview && (
+								<Badge tone="danger">{m.chat_hitl_bulk_bar_tier3_unknown_impact()}</Badge>
 							)}
 						</div>
 						{impactOverdueP0.length > 0 && (

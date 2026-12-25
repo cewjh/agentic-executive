@@ -1,13 +1,11 @@
 import { DEFAULT_WORKSPACE_ID } from "../../shared/constants";
 import type {
-	BulkRemoveMemberPreviewItem,
 	BulkRemoveUsersPreview,
 	HitlApprovalPayload,
 	HitlDecision,
 	HitlTier,
-	TaskWithDerived,
 } from "../../shared/types";
-import { getUserDeletePreview } from "../workspace/service";
+import { getBulkUsersDeletePreview, getUserDeletePreview } from "../workspace/service";
 
 export interface HitlEvaluation {
 	tier: HitlTier;
@@ -205,58 +203,35 @@ export async function evaluateToolHitlPolicy(
 
 		case "workspace_bulk_remove_members": {
 			const rawIds = Array.isArray(input.userIds)
-				? input.userIds.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+				? input.userIds
+						.filter((x): x is string => typeof x === "string")
+						.map((x) => x.trim())
+						.filter(Boolean)
 				: [];
 			const uniqueIds = [...new Set(rawIds)];
 			const mode = typeof input.mode === "string" ? input.mode : "archive_only";
-			let activeTaskCount = 0;
-			let totalEstimatedHours = 0;
-			const overdueP0Tasks: TaskWithDerived[] = [];
-			const members: BulkRemoveMemberPreviewItem[] = [];
-			let missingPreviewCount = 0;
+			let preview: BulkRemoveUsersPreview = {
+				members: uniqueIds.map((id) => ({
+					id,
+					name: id,
+					activeTaskCount: 0,
+					totalEstimatedHours: 0,
+					overdueP0Count: 0,
+				})),
+				activeTaskCount: 0,
+				totalEstimatedHours: 0,
+				overdueP0Tasks: [],
+				missingPreviewCount: uniqueIds.length,
+			};
 
 			if (deps && uniqueIds.length > 0) {
-				const workspaceId = deps.workspaceId ?? DEFAULT_WORKSPACE_ID;
-				const settled = await Promise.allSettled(
-					uniqueIds.map((uid) => getUserDeletePreview(deps.db, uid, new Date(), workspaceId)),
-				);
-				for (let i = 0; i < settled.length; i += 1) {
-					const item = settled[i];
-					const uid = uniqueIds[i] ?? "";
-					if (item?.status === "fulfilled") {
-						const data = item.value;
-						members.push({
-							id: data.user.id,
-							name: data.user.name,
-							activeTaskCount: data.activeTaskCount,
-							totalEstimatedHours: data.totalEstimatedHours,
-							overdueP0Count: data.overdueP0Tasks.length,
-						});
-						activeTaskCount += data.activeTaskCount;
-						totalEstimatedHours += data.totalEstimatedHours;
-						overdueP0Tasks.push(...data.overdueP0Tasks);
-					} else {
-						missingPreviewCount += 1;
-						members.push({
-							id: uid,
-							name: uid,
-							activeTaskCount: 0,
-							totalEstimatedHours: 0,
-							overdueP0Count: 0,
-						});
-					}
+				try {
+					const workspaceId = deps.workspaceId ?? DEFAULT_WORKSPACE_ID;
+					preview = await getBulkUsersDeletePreview(deps.db, uniqueIds, new Date(), workspaceId);
+				} catch {
+					// keep fail-closed missingPreviewCount placeholder
 				}
-			} else {
-				missingPreviewCount = uniqueIds.length;
 			}
-
-			const preview: BulkRemoveUsersPreview = {
-				members,
-				activeTaskCount,
-				totalEstimatedHours: Math.round(totalEstimatedHours * 10) / 10,
-				overdueP0Tasks,
-				missingPreviewCount,
-			};
 
 			return {
 				tier: 3,
@@ -267,8 +242,8 @@ export async function evaluateToolHitlPolicy(
 					params: {
 						count: uniqueIds.length,
 						mode,
-						activeTaskCount,
-						overdueP0Count: overdueP0Tasks.length,
+						activeTaskCount: preview.activeTaskCount,
+						overdueP0Count: preview.overdueP0Tasks.length,
 					},
 					preview,
 				},

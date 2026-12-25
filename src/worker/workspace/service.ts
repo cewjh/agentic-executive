@@ -12,6 +12,8 @@ import type {
 	UpdateUserInputSchema,
 } from "../../shared/schemas";
 import type {
+	BulkRemoveMemberPreviewItem,
+	BulkRemoveUsersPreview,
 	BulkTaskUpdateItem,
 	DeleteUserPreview,
 	MemberWorkload,
@@ -1166,6 +1168,82 @@ export async function removeUser(
 	};
 }
 
+export async function getBulkUsersDeletePreview(
+	db: D1Database,
+	userIds: readonly string[],
+	now: Date = new Date(),
+	workspaceId: string = DEFAULT_WORKSPACE_ID,
+): Promise<BulkRemoveUsersPreview> {
+	const uniqueIds = [...new Set(userIds.map((id) => id.trim()).filter(Boolean))];
+	if (uniqueIds.length === 0) {
+		return {
+			members: [],
+			activeTaskCount: 0,
+			totalEstimatedHours: 0,
+			overdueP0Tasks: [],
+			missingPreviewCount: 0,
+		};
+	}
+
+	const [users, tasks] = await Promise.all([
+		listUsers(db, workspaceId),
+		listTasks(db, {}, now, workspaceId),
+	]);
+	const usersById = new Map<string, User>();
+	for (const user of users) {
+		usersById.set(user.id, user);
+	}
+	const openTasksByUser = new Map<string, TaskWithDerived[]>();
+	for (const task of tasks) {
+		if (!task.assigneeId || task.status === "done" || task.status === "cancelled") continue;
+		const list = openTasksByUser.get(task.assigneeId) ?? [];
+		list.push(task);
+		openTasksByUser.set(task.assigneeId, list);
+	}
+
+	const members: BulkRemoveMemberPreviewItem[] = [];
+	const overdueP0Tasks: TaskWithDerived[] = [];
+	let activeTaskCount = 0;
+	let totalEstimatedHours = 0;
+	let missingPreviewCount = 0;
+
+	for (const uid of uniqueIds) {
+		const user = usersById.get(uid);
+		if (!user) {
+			missingPreviewCount += 1;
+			members.push({
+				id: uid,
+				name: uid,
+				activeTaskCount: 0,
+				totalEstimatedHours: 0,
+				overdueP0Count: 0,
+			});
+			continue;
+		}
+		const userOpenTasks = openTasksByUser.get(uid) ?? [];
+		const userOverdueP0 = userOpenTasks.filter((t) => t.isOverdue && t.priority === "p0");
+		const userHours = userOpenTasks.reduce((sum, t) => sum + t.estimatedHours, 0);
+		members.push({
+			id: user.id,
+			name: user.name,
+			activeTaskCount: userOpenTasks.length,
+			totalEstimatedHours: Math.round(userHours * 10) / 10,
+			overdueP0Count: userOverdueP0.length,
+		});
+		activeTaskCount += userOpenTasks.length;
+		totalEstimatedHours += userHours;
+		overdueP0Tasks.push(...userOverdueP0);
+	}
+
+	return {
+		members,
+		activeTaskCount,
+		totalEstimatedHours: Math.round(totalEstimatedHours * 10) / 10,
+		overdueP0Tasks,
+		missingPreviewCount,
+	};
+}
+
 export async function removeUsersBulk(
 	db: D1Database,
 	userIds: readonly string[],
@@ -1179,7 +1257,7 @@ export async function removeUsersBulk(
 	auditIds: string[];
 	reversible: boolean;
 }> {
-	const uniqueIds = [...new Set(userIds.filter((id) => id.trim().length > 0))];
+	const uniqueIds = [...new Set(userIds.map((id) => id.trim()).filter(Boolean))];
 	if (uniqueIds.length === 0) {
 		return {
 			removedCount: 0,
@@ -1228,6 +1306,7 @@ export async function removeUsersBulk(
 			`SELECT id, status, assignee_id, record_state
 			 FROM tasks
 			 WHERE workspace_id = ? AND record_state = 'active' AND assignee_id IN (${userPlaceholders})
+			 ORDER BY CASE WHEN status IN ('done', 'cancelled') THEN 1 ELSE 0 END ASC
 			 LIMIT 500`,
 		)
 		.bind(workspaceId, ...uniqueIds)
@@ -1275,7 +1354,9 @@ export async function removeUsersBulk(
 
 		stmts.push(
 			db
-				.prepare("UPDATE users SET status = ?, updated_at = ? WHERE id = ? AND workspace_id = ?")
+				.prepare(
+					"UPDATE users SET status = ?, updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'active'",
+				)
 				.bind(nextStatus, ts, prev.id, workspaceId),
 		);
 
