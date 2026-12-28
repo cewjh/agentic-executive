@@ -28,11 +28,16 @@
   - First-party plugins must register via the `ExecutivePlugin` contract and enforce HITL in deterministic server code — never rely on prompt text alone.
   - Never import `@opentelemetry/sdk-node` (`NodeSDK`) in Worker code; never import `@cloudflare/vitest-pool-workers` (use `@cloudflare/vitest-plugin`).
 
-## 3. Two-Stage Planning & Orchestration Protocol
+## 3. Two-Stage Planning, Design Discipline & Orchestration Protocol
 - **Tiny fixes (1–2 files, unambiguous scope):** Implement directly and verify.
+- **Design & Research Discipline:**
+  - **Smallest Complete Design:** Default to one unified mechanism that satisfies the request and all hard invariants; add extra modes, engines, phases, or abstractions only when a concrete bottleneck, platform limit, or isolation requirement justifies the permanent maintenance and UX cost.
+  - **Lane Boundary:** Simplicity and conciseness apply strictly to architecture, code scope, and prose—never to reading specs/invariants, running verification tools, or reporting caveats.
+  - **Lossless Synthesis & Closing Ruled-Out Summary:** Preserve every verified constraint, API/quota limit, and real risk from research verbatim; recommend the leanest design that satisfies them, and close every proposal/summary with a brief **Ruled Out** list covering rejected options, alternatives, or deferred cases (1-line reason + concrete re-evaluation trigger).
+  - **Scoped Guardrails & Effort Scaling:** Enforce true invariants under the hood at system/trust boundaries without adding defensive friction that defeats the feature's core value; handle localized tasks in one pass and spawn subagents when independent parallel research, heavy context isolation, or an independent review gate pays for the overhead.
 - **Non-trivial tasks (features, refactors, multi-file changes):**
   1. Investigate first; never guess paths, APIs, versions, or quotas.
-  2. Present a concise **Summary Plan + WHY** in chat and wait for user approval.
+  2. Present a concise **Summary Plan + WHY** in chat (closing with a brief **Ruled Out** summary) and wait for user approval.
   3. Write a self-contained, zero-history plan to `docs/plans/active/<slug>.md` (use `.agents/skills/plan-feature/SKILL.md`).
   4. Execute planned work via Orchestrator + isolated subagents + read-only Blind Reviewer (use `.agents/skills/orchestrate-work/SKILL.md`), staying strictly inside the plan's file scope.
   5. When finished, move the plan verbatim to `docs/plans/archive/`, update `docs/NOW.md`, and use `handoff` at milestone boundaries or before context reset.
