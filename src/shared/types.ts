@@ -286,6 +286,8 @@ export interface WorkspaceQuota {
 	chatTurnsLimit: number;
 	kbUploadsUsed: number;
 	kbUploadsLimit: number;
+	scheduledRunsUsed?: number;
+	scheduledRunsLimit?: number;
 	resetAt: string; // ISO UTC midnight of next day
 }
 
@@ -300,6 +302,9 @@ export interface WorkspaceLimits {
 	maxThreads: number;
 	maxMessageChars: number;
 	maxAttachmentsPerTurn: number;
+	maxActiveSchedules?: number;
+	maxTotalSchedules?: number;
+	minScheduleIntervalMinutes?: number;
 }
 
 export interface SessionInfo {
@@ -330,4 +335,122 @@ export interface ExecutiveAgentState {
 	replyLanguageMode: ReplyLanguageMode;
 	privacyMode: PrivacyMode;
 	quota?: WorkspaceQuota;
+}
+
+export type ScheduleAccessMode = "read_only" | "read_write";
+export type ScheduleStatus = "active" | "paused" | "completed" | "auto_paused";
+export type ScheduleTriggerType = "scheduled" | "manual" | "dry_run";
+export type JobRunStatus = "running" | "completed" | "skipped" | "failed";
+export type InboxItemKind = "briefing" | "action_receipt" | "alert";
+export type InboxItemSeverity = "info" | "warn" | "danger";
+export type InboxItemStatus = "unread" | "read" | "archived";
+
+interface ScheduleBounds {
+	endsAtIso?: string | null;
+	maxRuns?: number | null;
+}
+
+export type ScheduleSpec =
+	| ({ kind: "once"; runAtIso: string } & ScheduleBounds)
+	| ({ kind: "interval"; everyMinutes: number } & ScheduleBounds)
+	| ({ kind: "daily"; localTime: string } & ScheduleBounds)
+	| ({ kind: "weekly"; daysOfWeek: number[]; localTime: string } & ScheduleBounds)
+	| ({ kind: "monthly"; dayOfMonth: number | "last"; localTime: string } & ScheduleBounds)
+	| ({ kind: "cron"; expression: string } & ScheduleBounds);
+
+export interface CreateScheduleInput {
+	title: string;
+	prompt: string;
+	accessMode: ScheduleAccessMode;
+	schedule: ScheduleSpec;
+	timezone?: string;
+	locale?: Locale;
+	startPaused?: boolean;
+}
+
+export interface UpdateScheduleInput {
+	title?: string;
+	prompt?: string;
+	accessMode?: ScheduleAccessMode;
+	schedule?: ScheduleSpec;
+	timezone?: string;
+	locale?: Locale;
+	status?: "active" | "paused";
+}
+
+export interface UpdateInboxItemInput {
+	status: InboxItemStatus;
+}
+
+export interface RunScheduleInput {
+	dryRun?: boolean;
+}
+
+export interface ScheduledJob {
+	id: string;
+	title: string;
+	prompt: string;
+	accessMode: ScheduleAccessMode;
+	schedule: ScheduleSpec;
+	timezone: string;
+	locale: Locale;
+	status: ScheduleStatus;
+	nextRunAt: string | null;
+	lastRunAt: string | null;
+	runCount: number;
+	consecutiveFailures: number;
+	lastErrorCode: string | null;
+	upcomingRuns: string[];
+	humanSchedule: string;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface ExecutedActionReceipt {
+	toolName: string;
+	summaryCode: string;
+	summaryParams: Record<string, string | number | boolean>;
+	auditId?: string;
+	auditScope?: "workspace" | "kb";
+	entityId?: string;
+	entityKey?: string;
+}
+
+export interface JobRun {
+	id: string;
+	jobId: string;
+	triggerType: ScheduleTriggerType;
+	scheduledFor: string | null;
+	status: JobRunStatus;
+	summaryMarkdown: string;
+	actions: ExecutedActionReceipt[];
+	skipReason: string | null;
+	errorCode: string | null;
+	errorMessage: string | null;
+	startedAt: string;
+	finishedAt: string | null;
+}
+
+export interface InboxItem {
+	id: string;
+	jobId: string | null;
+	runId: string | null;
+	kind: InboxItemKind;
+	severity: InboxItemSeverity;
+	title: string;
+	bodyMarkdown: string;
+	metaCode: string | null;
+	metaParams: Record<string, string | number | boolean>;
+	actions: ExecutedActionReceipt[];
+	status: InboxItemStatus;
+	createdAt: string;
+	readAt: string | null;
+}
+
+export interface WorkspaceHubState {
+	unreadPassiveCount: number;
+	unreadAlertCount: number;
+	activeScheduleCount: number;
+	revision: number;
+	lastEventAt: string;
 }

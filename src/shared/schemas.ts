@@ -2,9 +2,11 @@ import { z } from "zod";
 import {
 	MAX_ATTACHMENTS_PER_TURN,
 	MAX_WORKSPACE_THREADS,
+	MIN_SCHEDULE_INTERVAL_MINUTES,
 	PLUGIN_IDS,
 	SUPPORTED_LOCALES,
 } from "./constants";
+import { isValidIanaTimeZone, parseCronExpression } from "./scheduling";
 
 export const PluginIdSchema = z.enum(PLUGIN_IDS);
 export const LocaleSchema = z.enum(SUPPORTED_LOCALES);
@@ -259,6 +261,8 @@ export const WorkspaceQuotaSchema = z.object({
 	chatTurnsLimit: z.number().int().positive(),
 	kbUploadsUsed: z.number().int().nonnegative(),
 	kbUploadsLimit: z.number().int().positive(),
+	scheduledRunsUsed: z.number().int().nonnegative().optional(),
+	scheduledRunsLimit: z.number().int().positive().optional(),
 	resetAt: z.string(),
 });
 
@@ -273,6 +277,9 @@ export const WorkspaceLimitsSchema = z.object({
 	maxThreads: z.number().int().positive(),
 	maxMessageChars: z.number().int().positive(),
 	maxAttachmentsPerTurn: z.number().int().positive(),
+	maxActiveSchedules: z.number().int().positive().optional(),
+	maxTotalSchedules: z.number().int().positive().optional(),
+	minScheduleIntervalMinutes: z.number().int().positive().optional(),
 });
 
 export const SessionInfoSchema = z.object({
@@ -295,6 +302,7 @@ export const ChatBodyOptionsSchema = z.object({
 	locale: LocaleSchema.optional(),
 	replyLanguageMode: ReplyLanguageModeSchema.optional(),
 	privacyMode: PrivacyModeSchema.optional(),
+	timeZone: z.string().min(1).max(64).optional(),
 	attachments: z
 		.array(
 			z.object({
@@ -307,4 +315,100 @@ export const ChatBodyOptionsSchema = z.object({
 		)
 		.max(MAX_ATTACHMENTS_PER_TURN)
 		.optional(),
+});
+
+export const ScheduleAccessModeSchema = z.enum(["read_only", "read_write"]);
+export const ScheduleStatusSchema = z.enum(["active", "paused", "completed", "auto_paused"]);
+export const ScheduleTriggerTypeSchema = z.enum(["scheduled", "manual", "dry_run"]);
+export const JobRunStatusSchema = z.enum(["running", "completed", "skipped", "failed"]);
+export const InboxItemKindSchema = z.enum(["briefing", "action_receipt", "alert"]);
+export const InboxItemSeveritySchema = z.enum(["info", "warn", "danger"]);
+export const InboxItemStatusSchema = z.enum(["unread", "read", "archived"]);
+
+export const LocalTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
+const ScheduleBoundsShape = {
+	endsAtIso: z.iso.datetime({ offset: true }).nullable().optional(),
+	maxRuns: z.number().int().positive().max(10_000).nullable().optional(),
+};
+
+export const ScheduleSpecSchema = z.discriminatedUnion("kind", [
+	z.object({
+		kind: z.literal("once"),
+		runAtIso: z.iso.datetime({ offset: true }),
+		...ScheduleBoundsShape,
+	}),
+	z.object({
+		kind: z.literal("interval"),
+		everyMinutes: z.number().int().min(MIN_SCHEDULE_INTERVAL_MINUTES).max(43_200),
+		...ScheduleBoundsShape,
+	}),
+	z.object({
+		kind: z.literal("daily"),
+		localTime: LocalTimeSchema,
+		...ScheduleBoundsShape,
+	}),
+	z.object({
+		kind: z.literal("weekly"),
+		daysOfWeek: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+		localTime: LocalTimeSchema,
+		...ScheduleBoundsShape,
+	}),
+	z.object({
+		kind: z.literal("monthly"),
+		dayOfMonth: z.union([z.number().int().min(1).max(31), z.literal("last")]),
+		localTime: LocalTimeSchema,
+		...ScheduleBoundsShape,
+	}),
+	z.object({
+		kind: z.literal("cron"),
+		expression: z
+			.string()
+			.trim()
+			.min(9)
+			.max(100)
+			.refine((expr) => parseCronExpression(expr) !== null, {
+				message: "Invalid 5-field cron expression",
+			}),
+		...ScheduleBoundsShape,
+	}),
+]);
+
+const IanaTimeZoneSchema = z
+	.string()
+	.trim()
+	.min(1)
+	.max(64)
+	.refine((tz) => isValidIanaTimeZone(tz), {
+		message: "Invalid IANA time zone",
+	});
+
+export const CreateScheduleInputSchema = z.object({
+	title: z.string().trim().min(1).max(120),
+	prompt: z.string().trim().min(1).max(4000),
+	accessMode: ScheduleAccessModeSchema,
+	schedule: ScheduleSpecSchema,
+	timezone: IanaTimeZoneSchema.optional(),
+	locale: LocaleSchema.optional(),
+	startPaused: z.boolean().optional(),
+});
+
+export const UpdateScheduleInputSchema = z
+	.object({
+		title: z.string().trim().min(1).max(120).optional(),
+		prompt: z.string().trim().min(1).max(4000).optional(),
+		accessMode: ScheduleAccessModeSchema.optional(),
+		schedule: ScheduleSpecSchema.optional(),
+		timezone: IanaTimeZoneSchema.optional(),
+		locale: LocaleSchema.optional(),
+		status: z.enum(["active", "paused"]).optional(),
+	})
+	.refine((obj) => Object.keys(obj).length > 0, { message: "At least one field is required" });
+
+export const UpdateInboxItemInputSchema = z.object({
+	status: InboxItemStatusSchema,
+});
+
+export const RunScheduleInputSchema = z.object({
+	dryRun: z.boolean().optional(),
 });
