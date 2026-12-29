@@ -55,6 +55,12 @@ export function traceLabelForTool(toolName: string): string {
 			return m.chat_trace_web_search();
 		case "render_ui":
 			return m.chat_trace_render_ui();
+		case "schedule_list":
+			return m.chat_trace_schedule_list();
+		case "schedule_create":
+			return m.chat_trace_schedule_create();
+		case "schedule_manage":
+			return m.chat_trace_schedule_manage();
 		default:
 			return m.chat_trace_generic({ tool: toolName });
 	}

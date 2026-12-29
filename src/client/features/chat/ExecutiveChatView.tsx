@@ -1,6 +1,7 @@
-import { useAgentChat } from "@cloudflare/ai-chat/react";
+import { getToolCallId, getToolPartState, useAgentChat } from "@cloudflare/ai-chat/react";
 import { Broom, Sparkle, WarningCircle } from "@phosphor-icons/react";
 import { useAgent } from "agents/react";
+import { getToolOrDynamicToolName, isToolUIPart } from "ai";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PluginId } from "../../../shared/constants";
 import type {
@@ -135,6 +136,15 @@ function parseChatLimitNotice(raw: unknown): ChatLimitNotice | null {
 	};
 }
 
+function getBrowserTimeZone(): string {
+	try {
+		const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		return typeof tz === "string" && tz.trim().length > 0 ? tz : "UTC";
+	} catch {
+		return "UTC";
+	}
+}
+
 function ChatSession({
 	workspaceId,
 	threadId,
@@ -153,7 +163,8 @@ function ChatSession({
 	onUserMessageTitle,
 }: ChatSessionProps) {
 	const { locale } = useLocale();
-	const { openSidePane, setSurface, pushToast } = useShell();
+	const { openSidePane, setSurface, pushToast, pendingChatDraft, clearPendingChatDraft } =
+		useShell();
 
 	const [input, setInput] = useState("");
 	const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
@@ -166,10 +177,19 @@ function ChatSession({
 		params?: Record<string, string | number>;
 	} | null>(null);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+	const seenScheduleCompletionsRef = useRef<Set<string>>(new Set());
 	const attachmentsCountRef = useRef(0);
 	attachmentsCountRef.current = attachments.length;
-	const optionsRef = useRef({ locale, replyLanguageMode, privacyMode });
-	optionsRef.current = { locale, replyLanguageMode, privacyMode };
+	const browserTimeZone = getBrowserTimeZone();
+	const optionsRef = useRef({ locale, replyLanguageMode, privacyMode, timeZone: browserTimeZone });
+	optionsRef.current = { locale, replyLanguageMode, privacyMode, timeZone: browserTimeZone };
+
+	useEffect(() => {
+		if (!pendingChatDraft) return;
+		setInput(pendingChatDraft.text);
+		clearPendingChatDraft();
+		textareaRef.current?.focus();
+	}, [pendingChatDraft, clearPendingChatDraft]);
 
 	useEffect(() => {
 		if (limitNotice?.code !== "RATE_LIMITED" || retryRemainingSec <= 0) return;
@@ -220,6 +240,7 @@ function ChatSession({
 				locale: optionsRef.current.locale,
 				replyLanguageMode: optionsRef.current.replyLanguageMode,
 				privacyMode: optionsRef.current.privacyMode,
+				timeZone: optionsRef.current.timeZone,
 			},
 		}),
 		onData: (part) => {
@@ -251,6 +272,27 @@ function ChatSession({
 	});
 
 	const isBusy = status === "submitted" || status === "streaming" || isStreaming;
+
+	useEffect(() => {
+		let hasNewCompletion = false;
+		for (const msg of messages) {
+			if (msg.role !== "assistant") continue;
+			for (const part of msg.parts) {
+				if (!isToolUIPart(part)) continue;
+				const toolName = getToolOrDynamicToolName(part);
+				if (toolName !== "schedule_create" && toolName !== "schedule_manage") continue;
+				if (getToolPartState(part) !== "complete") continue;
+				const callId = getToolCallId(part);
+				if (!seenScheduleCompletionsRef.current.has(callId)) {
+					seenScheduleCompletionsRef.current.add(callId);
+					hasNewCompletion = true;
+				}
+			}
+		}
+		if (hasNewCompletion) {
+			void onRefreshData();
+		}
+	}, [messages, onRefreshData]);
 
 	const dailyQuotaExceeded =
 		limitNotice?.code === "DAILY_CHAT_QUOTA_EXCEEDED" ||
@@ -498,6 +540,7 @@ function ChatSession({
 						onInspectTask={(taskId) => openSidePane({ kind: "task", taskId })}
 						onInspectMember={(userId) => openSidePane({ kind: "member", userId })}
 						onOpenKnowledge={() => setSurface("knowledge")}
+						onOpenAutomations={() => setSurface("automations")}
 						onIngestComplete={() => void onRefreshData()}
 					/>
 				)}

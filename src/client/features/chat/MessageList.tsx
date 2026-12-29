@@ -32,6 +32,7 @@ import { ConflictMemoryCard } from "./cards/ConflictMemoryCard";
 import { DestructiveImpactCard } from "./cards/DestructiveImpactCard";
 import { KnowledgeIngestCard } from "./cards/KnowledgeIngestCard";
 import { PlanPreviewCard } from "./cards/PlanPreviewCard";
+import { SchedulePreviewCard } from "./cards/SchedulePreviewCard";
 import { TeamWorkloadCard } from "./cards/TeamWorkloadCard";
 import { UndoReceiptBar } from "./cards/UndoReceiptBar";
 import { type WebSourceItem, WebSourcesCard } from "./cards/WebSourcesCard";
@@ -60,6 +61,7 @@ export interface MessageListProps {
 	onInspectTask: (taskId: string) => void;
 	onInspectMember: (userId: string) => void;
 	onOpenKnowledge: () => void;
+	onOpenAutomations?: () => void;
 	onIngestComplete: () => void;
 }
 
@@ -152,6 +154,7 @@ interface AssistantMessageRowProps {
 	onInspectTask: (taskId: string) => void;
 	onInspectMember: (userId: string) => void;
 	onOpenKnowledge: () => void;
+	onOpenAutomations?: () => void;
 	onIngestComplete: () => void;
 }
 
@@ -170,6 +173,7 @@ function AssistantMessageRow({
 	onInspectTask,
 	onInspectMember,
 	onOpenKnowledge,
+	onOpenAutomations = () => {},
 	onIngestComplete,
 }: AssistantMessageRowProps) {
 	const { spec, hasSpec } = useJsonRenderMessage(msg.parts as DataPart[]);
@@ -310,6 +314,59 @@ function AssistantMessageRow({
 				toolName,
 				state,
 			});
+
+			const isScheduleTool = toolName === "schedule_create" || toolName === "schedule_manage";
+			if (isScheduleTool) {
+				const approvalState =
+					state === "waiting-approval"
+						? "waiting"
+						: state === "approved"
+							? "approved"
+							: state === "denied"
+								? "denied"
+								: state === "error"
+									? "error"
+									: "done";
+
+				if (approval && (state === "waiting-approval" || state === "approved")) {
+					bodyBlocks.push(
+						<SchedulePreviewCard
+							key={`${msg.id}-sched-${toolCallId}`}
+							mode="pending"
+							toolName={toolName}
+							payload={payload}
+							rawInput={rawInput}
+							approvalState={approvalState}
+							onRespond={(approved) => onApproveTool(approval.id, approved)}
+						/>,
+					);
+					if (partIndex === lastPendingTier2PartIndex && pendingTier2.length >= 2) {
+						const tier2Key = pendingTier2.map((it) => it.approvalId).join("|");
+						bodyBlocks.push(
+							<BulkApprovalBar
+								key={`${msg.id}-bulk-bar-t2-${tier2Key}`}
+								tier={2}
+								items={pendingTier2}
+								onRespondAll={handleBatchRespond}
+							/>,
+						);
+					}
+				} else if (state === "complete" || state === "denied" || state === "error") {
+					bodyBlocks.push(
+						<SchedulePreviewCard
+							key={`${msg.id}-sched-done-${toolCallId}`}
+							mode="settled"
+							toolName={toolName}
+							payload={payload}
+							rawInput={rawInput}
+							rawOutput={rawOutput}
+							approvalState={approvalState}
+							onOpenAutomations={onOpenAutomations}
+						/>,
+					);
+				}
+				continue;
+			}
 
 			// Tier 2 / Tier 3 HITL cards when approval is requested or settled
 			if (
@@ -610,6 +667,7 @@ export function MessageList({
 	onInspectTask,
 	onInspectMember,
 	onOpenKnowledge,
+	onOpenAutomations,
 	onIngestComplete,
 }: MessageListProps) {
 	const endRef = useRef<HTMLDivElement | null>(null);
@@ -683,6 +741,7 @@ export function MessageList({
 						onInspectTask={onInspectTask}
 						onInspectMember={onInspectMember}
 						onOpenKnowledge={onOpenKnowledge}
+						onOpenAutomations={onOpenAutomations}
 						onIngestComplete={onIngestComplete}
 					/>
 				);
