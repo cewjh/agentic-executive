@@ -408,6 +408,7 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 				};
 
 				emitStatus("trace_thinking");
+				let currentStepToolCalls = 0;
 
 				const result = telemetry.withAttributes(
 					{
@@ -445,11 +446,13 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 									baseSystem: system,
 								}),
 							onStepStart: ({ stepNumber }) => {
+								currentStepToolCalls = 0;
 								if (stepNumber > 0) {
 									emitStatus("trace_synthesizing");
 								}
 							},
 							onToolExecutionStart: ({ toolCall }) => {
+								currentStepToolCalls += 1;
 								emitStatus("trace_tool", { tool: toolCall.toolName });
 							},
 							abortSignal: options?.abortSignal,
@@ -489,7 +492,11 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 											toolCallCount: event.toolCalls.length,
 										},
 									);
-									emitLimit({ code: resolveStepErrorNoticeCode(event.toolCalls.length) });
+									emitLimit({
+										code: resolveStepErrorNoticeCode(
+											Math.max(event.toolCalls.length, currentStepToolCalls),
+										),
+									});
 									void telemetry.flush(ctx);
 								}
 							},
@@ -509,7 +516,7 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 										resetAt: getNextUtcMidnightIso(),
 									});
 								} else {
-									emitLimit({ code: "TOOL_CALL_FAILED" });
+									emitLimit({ code: resolveStepErrorNoticeCode(currentStepToolCalls) });
 								}
 							},
 							onFinish: async (event) => {

@@ -79,6 +79,14 @@ function isRenderableSpec(val: unknown): val is Spec {
 	);
 }
 
+export function extractApprovalReason(approval: unknown): unknown {
+	if (!approval || typeof approval !== "object") return undefined;
+	const rec = approval as { requestReason?: unknown; reason?: unknown };
+	return typeof rec.requestReason === "string" && rec.requestReason.trim()
+		? rec.requestReason
+		: rec.reason;
+}
+
 function parseApprovalPayload(reason: unknown): HitlApprovalPayload | null {
 	if (typeof reason !== "string" || !reason.trim()) return null;
 	try {
@@ -199,16 +207,7 @@ function AssistantMessageRow({
 		const toolName = getToolOrDynamicToolName(part);
 		const toolCallId = getToolCallId(part);
 		const rawInput = asRecord(getToolInput(part));
-		const approvalReason =
-			part &&
-			typeof part === "object" &&
-			"approval" in part &&
-			part.approval &&
-			typeof part.approval === "object" &&
-			"reason" in part.approval
-				? (part.approval as { reason?: unknown }).reason
-				: undefined;
-		const payload = parseApprovalPayload(approvalReason);
+		const payload = parseApprovalPayload(extractApprovalReason(approval));
 		const isTier3 =
 			payload?.tier === 3 ||
 			toolName === "workspace_bulk_remove_members" ||
@@ -298,16 +297,7 @@ function AssistantMessageRow({
 			const rawInput = asRecord(getToolInput(part));
 			const rawOutput = asRecord(getToolOutput(part));
 			const approval = getToolApproval(part);
-			const approvalReason =
-				part &&
-				typeof part === "object" &&
-				"approval" in part &&
-				part.approval &&
-				typeof part.approval === "object" &&
-				"reason" in part.approval
-					? (part.approval as { reason?: unknown }).reason
-					: undefined;
-			const payload = parseApprovalPayload(approvalReason);
+			const payload = parseApprovalPayload(extractApprovalReason(approval));
 
 			traceItems.push({
 				id: `${msg.id}-tool-${toolCallId}`,

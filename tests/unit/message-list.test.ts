@@ -7,7 +7,7 @@ import {
 	aggregateTier3Impact,
 	type PendingApprovalItem,
 } from "../../src/client/features/chat/cards/BulkApprovalBar";
-import { MessageList } from "../../src/client/features/chat/MessageList";
+import { extractApprovalReason, MessageList } from "../../src/client/features/chat/MessageList";
 import { LocaleProvider } from "../../src/client/providers/LocaleProvider";
 import { compileRenderUiSpec } from "../../src/shared/genui-catalog";
 import type { MemberWorkload, TaskWithDerived, User } from "../../src/shared/types";
@@ -949,5 +949,60 @@ describe("MessageList GenUI rendering & silent workspace_search regression", () 
 			],
 		} as unknown as UIMessage;
 		expect(renderMessages([doneMsg])).toContain("Removed 3 team member(s)");
+	});
+
+	it("extracts AI SDK v7 approval.requestReason (with legacy reason fallback) for SchedulePreviewCard", () => {
+		expect(
+			extractApprovalReason({ id: "a1", requestReason: '{"tier":2}', reason: '{"tier":3}' }),
+		).toBe('{"tier":2}');
+		expect(extractApprovalReason({ id: "a2", requestReason: "   ", reason: '{"tier":3}' })).toBe(
+			'{"tier":3}',
+		);
+		expect(extractApprovalReason({ id: "a3", reason: '{"tier":2}' })).toBe('{"tier":2}');
+		expect(extractApprovalReason(null)).toBeUndefined();
+
+		const pendingScheduleMsg = {
+			id: "m-sched-v7",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-schedule_create",
+					toolCallId: "call-sched-v7",
+					state: "approval-requested",
+					input: {
+						title: "Backlog tasks",
+						prompt: "Add 2 backlog tasks.",
+						accessMode: "read_write",
+						schedule: { kind: "once", delayMinutes: 20 },
+						timezone: "Europe/Istanbul",
+					},
+					approval: {
+						id: "apr-sched-v7",
+						requestReason: JSON.stringify({
+							tier: 2,
+							code: "hitl_schedule_create",
+							params: {
+								title: "Backlog tasks",
+								accessMode: "read_write",
+								timezone: "Europe/Istanbul",
+							},
+							preview: {
+								title: "Backlog tasks",
+								prompt: "Add 2 backlog tasks.",
+								accessMode: "read_write",
+								schedule: { kind: "once", runAtIso: "2026-12-29T12:50:25.283Z" },
+								timezone: "Europe/Istanbul",
+								humanSchedule: "Tek sefer: 29 Ara 2026 15:50 (Europe/Istanbul)",
+								upcomingRuns: ["2026-12-29T12:50:25.283Z"],
+							},
+						}),
+					},
+				},
+			],
+		} as unknown as UIMessage;
+
+		const html = renderMessages([pendingScheduleMsg]);
+		expect(html).toContain("Tek sefer: 29 Ara 2026 15:50 (Europe/Istanbul)");
+		expect(html).not.toContain("No upcoming runs scheduled.");
 	});
 });
