@@ -38,6 +38,10 @@ describe("Bilingual prompts & post-RAG reply-language anchor", () => {
 		expect(prompt).toContain("donutCharts");
 		expect(prompt).toContain("never draw ASCII text charts");
 		expect(prompt).toContain("summary object from workspace_search");
+		expect(prompt).toContain("pending_conflict");
+		expect(prompt).toContain("report the exact returned humanSchedule");
+		expect(prompt).not.toContain("pauses for UI approval");
+		expect(prompt).not.toContain("user approval is required");
 	});
 
 	it("appends dynamic KB manifest at the tail while keeping the static prefix byte-identical", () => {

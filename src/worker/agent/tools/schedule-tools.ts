@@ -91,7 +91,7 @@ export function createScheduleTools(env: AppEnv, opts: ScheduleToolsOptions): To
 
 		schedule_create: tool({
 			description:
-				"Create a new scheduled automation with schedule.kind in 'once' | 'interval' | 'daily' | 'weekly' | 'monthly' | 'cron'. For 'once', prefer delayMinutes (relative requests like 'in 20 minutes') or localDateTime (absolute local YYYY-MM-DDTHH:mm with NO offset/Z). Default accessMode to 'read_only' for briefings/summaries/monitoring/alerts; use 'read_write' only when creating or modifying records. Keep titles aligned with the actual interval (min 15 min) and report the exact returned humanSchedule after approval. Requires user approval via UI preview card.",
+				"Create a new scheduled automation with schedule.kind in 'once' | 'interval' | 'daily' | 'weekly' | 'monthly' | 'cron'. For 'once', prefer delayMinutes (relative requests like 'in 20 minutes') or localDateTime (absolute local YYYY-MM-DDTHH:mm with NO offset/Z). Default accessMode to 'read_only' for briefings/summaries/monitoring/alerts; use 'read_write' only when creating or modifying records. Keep titles aligned with the actual interval (min 15 min) and report the exact returned humanSchedule.",
 			inputSchema: z.object({
 				title: z.string().trim().min(1).max(120),
 				prompt: z.string().trim().min(1).max(4000),
@@ -145,7 +145,7 @@ export function createScheduleTools(env: AppEnv, opts: ScheduleToolsOptions): To
 
 		schedule_manage: tool({
 			description:
-				"Manage an existing scheduled automation: dry_run (preview, read-only), pause, resume, run_now, update (requires user approval), or delete (requires user approval).",
+				"Manage an existing scheduled automation: dry_run (preview, read-only), pause, resume, run_now, update, or delete.",
 			inputSchema: z.object({
 				action: z.enum(["update", "pause", "resume", "delete", "run_now", "dry_run"]),
 				jobId: z.string().min(1),
