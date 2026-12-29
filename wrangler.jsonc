@@ -34,6 +34,10 @@
 			{
 				"name": "ExecutiveChatAgent",
 				"class_name": "ExecutiveChatAgent"
+			},
+			{
+				"name": "WorkspaceHubAgent",
+				"class_name": "WorkspaceHubAgent"
 			}
 		]
 	},
@@ -41,6 +45,10 @@
 		{
 			"tag": "v1",
 			"new_sqlite_classes": ["ExecutiveChatAgent"]
+		},
+		{
+			"tag": "v2",
+			"new_sqlite_classes": ["WorkspaceHubAgent"]
 		}
 	],
 	"workflows": [
@@ -48,6 +56,14 @@
 			"name": "kb-ingest-workflow",
 			"binding": "KB_INGEST_WORKFLOW",
 			"class_name": "KnowledgeIngestWorkflow"
+		},
+		{
+			"name": "scheduled-job-workflow",
+			"binding": "SCHEDULED_JOB_WORKFLOW",
+			"class_name": "ScheduledJobWorkflow",
+			"limits": {
+				"steps": 16
+			}
 		}
 	],
 	"d1_databases": [

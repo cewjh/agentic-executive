@@ -72,7 +72,7 @@ export async function purgeWorkspace(
 		await env.KB_BUCKET.delete(keyList.slice(i, i + R2_DELETE_BATCH_SIZE));
 	}
 
-	// 3. Best-effort destruction of known thread Durable Objects
+	// 3. Best-effort destruction of known thread Durable Objects and WorkspaceHubAgent DO
 	if (options?.threadIds && options.threadIds.length > 0 && env.ExecutiveChatAgent) {
 		for (const threadId of options.threadIds) {
 			const roomName = buildAgentRoomName(workspaceId, threadId);
@@ -88,8 +88,19 @@ export async function purgeWorkspace(
 			}
 		}
 	}
+	if (env.WorkspaceHubAgent) {
+		try {
+			const hubId = env.WorkspaceHubAgent.idFromName(workspaceId);
+			const hubStub = env.WorkspaceHubAgent.get(hubId) as unknown as {
+				destroy?: () => Promise<void>;
+			};
+			await hubStub.destroy?.();
+		} catch {
+			// Missing DO or expected isolate abort on destroy() must never fail purge.
+		}
+	}
 
-	// 4. Delete all workspace rows in one atomic D1 batch (respecting FK order: tasks -> users, chunks -> docs)
+	// 4. Delete all workspace rows in one atomic D1 batch (respecting FK order: tasks -> users, chunks -> docs, job_runs -> scheduled_jobs)
 	await env.DB.batch([
 		env.DB.prepare("DELETE FROM kb_document_chunks_fts_v2 WHERE workspace_id = ?").bind(
 			workspaceId,
@@ -98,6 +109,10 @@ export async function purgeWorkspace(
 		env.DB.prepare("DELETE FROM kb_document_chunks WHERE workspace_id = ?").bind(workspaceId),
 		env.DB.prepare("DELETE FROM kb_documents WHERE workspace_id = ?").bind(workspaceId),
 		env.DB.prepare("DELETE FROM kb_memories WHERE workspace_id = ?").bind(workspaceId),
+		env.DB.prepare("DELETE FROM job_idempotency_keys WHERE workspace_id = ?").bind(workspaceId),
+		env.DB.prepare("DELETE FROM inbox_items WHERE workspace_id = ?").bind(workspaceId),
+		env.DB.prepare("DELETE FROM job_runs WHERE workspace_id = ?").bind(workspaceId),
+		env.DB.prepare("DELETE FROM scheduled_jobs WHERE workspace_id = ?").bind(workspaceId),
 		env.DB.prepare("DELETE FROM audit_actions WHERE workspace_id = ?").bind(workspaceId),
 		env.DB.prepare("DELETE FROM tasks WHERE workspace_id = ?").bind(workspaceId),
 		env.DB.prepare("DELETE FROM users WHERE workspace_id = ?").bind(workspaceId),

@@ -1,3 +1,9 @@
+export interface ScheduledJobWorkflowPayload {
+	workspaceId: string;
+	jobId: string;
+	scheduledForIso: string;
+}
+
 export interface AppEnv
 	extends Omit<
 		Env,
@@ -9,6 +15,8 @@ export interface AppEnv
 		| "RL_CHAT_IP"
 		| "RL_UPLOAD_WS"
 		| "RL_UPLOAD_IP"
+		| "WorkspaceHubAgent"
+		| "SCHEDULED_JOB_WORKFLOW"
 	> {
 	ENVIRONMENT?: string;
 	AI_GATEWAY_ID?: string;
@@ -24,4 +32,6 @@ export interface AppEnv
 	RL_CHAT_IP?: RateLimit;
 	RL_UPLOAD_WS?: RateLimit;
 	RL_UPLOAD_IP?: RateLimit;
+	WorkspaceHubAgent?: Env["WorkspaceHubAgent"];
+	SCHEDULED_JOB_WORKFLOW?: Workflow<ScheduledJobWorkflowPayload>;
 }

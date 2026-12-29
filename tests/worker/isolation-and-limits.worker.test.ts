@@ -4,6 +4,7 @@ import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
 import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
 import migration0003Sql from "../../migrations/0003_task_key_counter.sql?raw";
 import migration0004Sql from "../../migrations/0004_workspace_isolation.sql?raw";
+import migration0005Sql from "../../migrations/0005_scheduled_automations_and_inbox.sql?raw";
 import { listPluginsWithState, setPluginEnabled } from "../../src/plugins/registry";
 import {
 	EMBEDDING_DIMENSIONS,
@@ -178,10 +179,15 @@ describe("Multi-tenant isolation, rate limits, quotas, security guards & TTL rea
 		await execStatements(env.DB, migration0002Sql);
 		await execStatements(env.DB, migration0003Sql);
 		await execStatements(env.DB, migration0004Sql);
+		await execStatements(env.DB, migration0005Sql);
 	});
 
 	beforeEach(async () => {
 		await env.DB.batch([
+			env.DB.prepare("DELETE FROM job_idempotency_keys"),
+			env.DB.prepare("DELETE FROM inbox_items"),
+			env.DB.prepare("DELETE FROM job_runs"),
+			env.DB.prepare("DELETE FROM scheduled_jobs"),
 			env.DB.prepare("DELETE FROM audit_actions"),
 			env.DB.prepare("DELETE FROM kb_memories_fts_v2"),
 			env.DB.prepare("DELETE FROM kb_memories_fts"),

@@ -1,16 +1,20 @@
 import {
 	DEFAULT_WORKSPACE_ID,
+	MAX_ACTIVE_SCHEDULES_PER_WORKSPACE,
 	MAX_ATTACHMENTS_PER_TURN,
 	MAX_CHAT_MESSAGE_CHARS,
 	MAX_DAILY_CHAT_TURNS,
 	MAX_DAILY_KB_UPLOADS,
+	MAX_DAILY_SCHEDULED_RUNS,
 	MAX_DOC_CHUNKS,
 	MAX_KB_TEXT_PDF_BYTES,
+	MAX_TOTAL_SCHEDULES_PER_WORKSPACE,
 	MAX_WORKSPACE_KB_DOCS,
 	MAX_WORKSPACE_KB_MEMORIES,
 	MAX_WORKSPACE_TASKS,
 	MAX_WORKSPACE_THREADS,
 	MAX_WORKSPACE_USERS,
+	MIN_SCHEDULE_INTERVAL_MINUTES,
 	WORKSPACE_TOUCH_INTERVAL_MS,
 	WORKSPACE_TTL_HOURS,
 } from "../../shared/constants";
@@ -67,6 +71,9 @@ export function buildWorkspaceLimits(): WorkspaceLimits {
 		maxThreads: MAX_WORKSPACE_THREADS,
 		maxMessageChars: MAX_CHAT_MESSAGE_CHARS,
 		maxAttachmentsPerTurn: MAX_ATTACHMENTS_PER_TURN,
+		maxActiveSchedules: MAX_ACTIVE_SCHEDULES_PER_WORKSPACE,
+		maxTotalSchedules: MAX_TOTAL_SCHEDULES_PER_WORKSPACE,
+		minScheduleIntervalMinutes: MIN_SCHEDULE_INTERVAL_MINUTES,
 	};
 }
 
@@ -115,15 +122,18 @@ export async function touchWorkspaceIfStale(
 interface WorkspaceUsageRow {
 	chat_turns: number;
 	kb_uploads: number;
+	scheduled_runs: number;
 }
 
 function buildQuota(
 	day: string,
 	chatTurnsUsed: number,
 	kbUploadsUsed: number,
+	scheduledRunsUsed: number,
 	now: Date,
 	chatTurnsLimit: number = MAX_DAILY_CHAT_TURNS,
 	kbUploadsLimit: number = MAX_DAILY_KB_UPLOADS,
+	scheduledRunsLimit: number = MAX_DAILY_SCHEDULED_RUNS,
 ): WorkspaceQuota {
 	return {
 		day,
@@ -131,6 +141,8 @@ function buildQuota(
 		chatTurnsLimit,
 		kbUploadsUsed,
 		kbUploadsLimit,
+		scheduledRunsUsed,
+		scheduledRunsLimit,
 		resetAt: getNextUtcMidnightIso(now),
 	};
 }
@@ -143,11 +155,11 @@ export async function getWorkspaceUsage(
 	const day = getUtcDayString(now);
 	const row = await db
 		.prepare(
-			"SELECT chat_turns, kb_uploads FROM workspace_usage WHERE workspace_id = ? AND day = ?",
+			"SELECT chat_turns, kb_uploads, scheduled_runs FROM workspace_usage WHERE workspace_id = ? AND day = ?",
 		)
 		.bind(workspaceId, day)
 		.first<WorkspaceUsageRow>();
-	return buildQuota(day, row?.chat_turns ?? 0, row?.kb_uploads ?? 0, now);
+	return buildQuota(day, row?.chat_turns ?? 0, row?.kb_uploads ?? 0, row?.scheduled_runs ?? 0, now);
 }
 
 export async function reserveChatTurn(
@@ -164,12 +176,12 @@ export async function reserveChatTurn(
 
 	const row = await db
 		.prepare(
-			`INSERT INTO workspace_usage (workspace_id, day, chat_turns, kb_uploads)
-			 VALUES (?, ?, 1, 0)
+			`INSERT INTO workspace_usage (workspace_id, day, chat_turns, kb_uploads, scheduled_runs)
+			 VALUES (?, ?, 1, 0, 0)
 			 ON CONFLICT(workspace_id, day) DO UPDATE
 			 SET chat_turns = chat_turns + 1
 			 WHERE workspace_usage.chat_turns < ?
-			 RETURNING chat_turns, kb_uploads`,
+			 RETURNING chat_turns, kb_uploads, scheduled_runs`,
 		)
 		.bind(workspaceId, day, limit)
 		.first<WorkspaceUsageRow>();
@@ -177,7 +189,16 @@ export async function reserveChatTurn(
 	if (row) {
 		return {
 			allowed: true,
-			quota: buildQuota(day, row.chat_turns, row.kb_uploads, now, limit, MAX_DAILY_KB_UPLOADS),
+			quota: buildQuota(
+				day,
+				row.chat_turns,
+				row.kb_uploads,
+				row.scheduled_runs,
+				now,
+				limit,
+				MAX_DAILY_KB_UPLOADS,
+				MAX_DAILY_SCHEDULED_RUNS,
+			),
 		};
 	}
 
@@ -199,12 +220,12 @@ export async function reserveKbUpload(
 
 	const row = await db
 		.prepare(
-			`INSERT INTO workspace_usage (workspace_id, day, chat_turns, kb_uploads)
-			 VALUES (?, ?, 0, 1)
+			`INSERT INTO workspace_usage (workspace_id, day, chat_turns, kb_uploads, scheduled_runs)
+			 VALUES (?, ?, 0, 1, 0)
 			 ON CONFLICT(workspace_id, day) DO UPDATE
 			 SET kb_uploads = kb_uploads + 1
 			 WHERE workspace_usage.kb_uploads < ?
-			 RETURNING chat_turns, kb_uploads`,
+			 RETURNING chat_turns, kb_uploads, scheduled_runs`,
 		)
 		.bind(workspaceId, day, limit)
 		.first<WorkspaceUsageRow>();
@@ -212,12 +233,65 @@ export async function reserveKbUpload(
 	if (row) {
 		return {
 			allowed: true,
-			quota: buildQuota(day, row.chat_turns, row.kb_uploads, now, MAX_DAILY_CHAT_TURNS, limit),
+			quota: buildQuota(
+				day,
+				row.chat_turns,
+				row.kb_uploads,
+				row.scheduled_runs,
+				now,
+				MAX_DAILY_CHAT_TURNS,
+				limit,
+				MAX_DAILY_SCHEDULED_RUNS,
+			),
 		};
 	}
 
 	const quota = await getWorkspaceUsage(db, workspaceId, now);
 	return { allowed: false, quota: { ...quota, kbUploadsLimit: limit } };
+}
+
+export async function reserveScheduledRun(
+	db: D1Database,
+	workspaceId: string,
+	limit: number = MAX_DAILY_SCHEDULED_RUNS,
+	now: Date = new Date(),
+): Promise<{ allowed: boolean; quota: WorkspaceQuota }> {
+	const day = getUtcDayString(now);
+	if (limit <= 0) {
+		const quota = await getWorkspaceUsage(db, workspaceId, now);
+		return { allowed: false, quota: { ...quota, scheduledRunsLimit: limit } };
+	}
+
+	const row = await db
+		.prepare(
+			`INSERT INTO workspace_usage (workspace_id, day, chat_turns, kb_uploads, scheduled_runs)
+			 VALUES (?, ?, 0, 0, 1)
+			 ON CONFLICT(workspace_id, day) DO UPDATE
+			 SET scheduled_runs = scheduled_runs + 1
+			 WHERE workspace_usage.scheduled_runs < ?
+			 RETURNING chat_turns, kb_uploads, scheduled_runs`,
+		)
+		.bind(workspaceId, day, limit)
+		.first<WorkspaceUsageRow>();
+
+	if (row) {
+		return {
+			allowed: true,
+			quota: buildQuota(
+				day,
+				row.chat_turns,
+				row.kb_uploads,
+				row.scheduled_runs,
+				now,
+				MAX_DAILY_CHAT_TURNS,
+				MAX_DAILY_KB_UPLOADS,
+				limit,
+			),
+		};
+	}
+
+	const quota = await getWorkspaceUsage(db, workspaceId, now);
+	return { allowed: false, quota: { ...quota, scheduledRunsLimit: limit } };
 }
 
 export async function refundKbUpload(

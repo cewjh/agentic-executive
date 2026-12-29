@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS job_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_job_runs_ws_job_started ON job_runs(workspace_id, job_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_job_runs_ws_started ON job_runs(workspace_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_job_runs_job_id ON job_runs(job_id);
 
 CREATE TABLE IF NOT EXISTS inbox_items (
 	id TEXT PRIMARY KEY,

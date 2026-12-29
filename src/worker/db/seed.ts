@@ -246,12 +246,61 @@ export async function seedDemoData(
 				),
 	);
 
+	const sampleScheduleId = `${workspaceId}-sched-brief`;
+	const sampleScheduleStatement = db
+		.prepare(
+			`INSERT OR IGNORE INTO scheduled_jobs
+			 (id, workspace_id, title, prompt, access_mode, schedule_spec_json, timezone, locale,
+			  status, next_run_at, last_run_at, run_count, consecutive_failures, last_error_code,
+			  created_at, updated_at)
+			 VALUES (?, ?, ?, ?, 'read_only', ?, 'UTC', 'en', 'paused', NULL, NULL, 0, 0, NULL, ?, ?)`,
+		)
+		.bind(
+			sampleScheduleId,
+			workspaceId,
+			"Daily 09:00 Executive Briefing",
+			"Summarize overdue P0 tasks, any team members above 100% weekly capacity, and today's top execution priorities. Call automation_skip_notification if there are no overdue tasks and nobody is overloaded.",
+			JSON.stringify({ kind: "daily", localTime: "09:00" }),
+			nowIso,
+			nowIso,
+		);
+
+	const eng42Due = offsetIsoDate(todayIso, -2);
+	const eng47Due = offsetIsoDate(todayIso, -1);
+	const sampleInboxStatement = db
+		.prepare(
+			`INSERT OR IGNORE INTO inbox_items
+			 (id, workspace_id, job_id, run_id, kind, severity, title, body_markdown,
+			  meta_code, meta_params_json, actions_json, status, created_at, read_at)
+			 VALUES (?, ?, ?, NULL, 'briefing', 'info', ?, ?, 'inbox_seed_briefing', '{}', '[]', 'unread', ?, NULL)`,
+		)
+		.bind(
+			`${workspaceId}-inbox-welcome`,
+			workspaceId,
+			sampleScheduleId,
+			"Morning Executive Briefing (Sample)",
+			[
+				"### Priority Risks",
+				`- **ENG-42** (*API Auth Migration*) is overdue (due **${eng42Due}**) — P0, assigned to **Deniz Kaya**.`,
+				`- **ENG-47** (*Billing Webhook Retry*) is overdue (due **${eng47Due}**) — P0, assigned to **Deniz Kaya**.`,
+				"",
+				"### Team Capacity",
+				"- **Deniz Kaya** is at **115% workload** (46h / 40h weekly capacity) — **Critical**.",
+				"- **Elif Demir** (63%), **Mert Arslan** (55%), and **Selin Yılmaz** (78%) have capacity to absorb reassigned work.",
+				"",
+				"*Tip: Open **Automations** to preview or resume the sample daily briefing routine.*",
+			].join("\n"),
+			nowIso,
+		);
+
 	await db.batch([
 		workspaceStatement,
 		counterStatement,
 		...pluginStatements,
 		...userStatements,
 		...taskStatements,
+		sampleScheduleStatement,
+		sampleInboxStatement,
 	]);
 	return { seededAt: nowIso };
 }
