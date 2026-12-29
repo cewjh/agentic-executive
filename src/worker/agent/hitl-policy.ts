@@ -1,10 +1,18 @@
-import { DEFAULT_WORKSPACE_ID } from "../../shared/constants";
+import { DEFAULT_WORKSPACE_ID, type Locale } from "../../shared/constants";
+import {
+	computeUpcomingRuns,
+	describeScheduleHuman,
+	isValidIanaTimeZone,
+} from "../../shared/scheduling";
+import { ScheduleSpecSchema } from "../../shared/schemas";
 import type {
 	BulkRemoveUsersPreview,
 	HitlApprovalPayload,
 	HitlDecision,
 	HitlTier,
+	ScheduledJob,
 } from "../../shared/types";
+import { getScheduledJobById } from "../scheduling/service";
 import { getBulkUsersDeletePreview, getUserDeletePreview } from "../workspace/service";
 
 export interface HitlEvaluation {
@@ -16,6 +24,8 @@ export interface HitlEvaluation {
 export interface HitlDeps {
 	db: D1Database;
 	workspaceId?: string;
+	defaultTimeZone?: string;
+	locale?: Locale;
 }
 
 function asRecord(input: unknown): Record<string, unknown> {
@@ -44,6 +54,7 @@ export async function evaluateToolHitlPolicy(
 		case "kb_search":
 		case "web_search":
 		case "render_ui":
+		case "schedule_list":
 			return { tier: 0, decision: "not-applicable" };
 
 		case "workspace_upsert_task":
@@ -329,6 +340,172 @@ export async function evaluateToolHitlPolicy(
 					code: "hitl_delete_doc_impact",
 					params: { documentId: docId, title, chunkCount },
 					preview: { documentId: docId, title, chunkCount },
+				},
+			};
+		}
+
+		case "schedule_create": {
+			const title = typeof input.title === "string" ? input.title : "";
+			const prompt = typeof input.prompt === "string" ? input.prompt : "";
+			const accessMode =
+				input.accessMode === "read_write" || input.accessMode === "read_only"
+					? input.accessMode
+					: "read_only";
+			const rawTz = typeof input.timezone === "string" ? input.timezone.trim() : "";
+			const hasExplicitInvalidTz = rawTz.length > 0 && !isValidIanaTimeZone(rawTz);
+			const defaultTz =
+				deps?.defaultTimeZone && isValidIanaTimeZone(deps.defaultTimeZone)
+					? deps.defaultTimeZone
+					: "UTC";
+			const timezone = rawTz ? (hasExplicitInvalidTz ? "UTC" : rawTz) : defaultTz;
+			const locale: Locale =
+				input.locale === "tr" || input.locale === "en" ? input.locale : (deps?.locale ?? "en");
+			const parsedSpec = ScheduleSpecSchema.safeParse(input.schedule);
+			const humanSchedule =
+				parsedSpec.success && !hasExplicitInvalidTz
+					? describeScheduleHuman(parsedSpec.data, timezone, locale)
+					: "";
+			const upcomingRuns =
+				parsedSpec.success && !hasExplicitInvalidTz
+					? computeUpcomingRuns(parsedSpec.data, timezone, new Date(), 3, 0)
+					: [];
+
+			return {
+				tier: 2,
+				decision: "user-approval",
+				reason: {
+					tier: 2,
+					code: "hitl_schedule_create",
+					params: { title, accessMode, timezone },
+					preview: {
+						title,
+						prompt,
+						accessMode,
+						schedule: parsedSpec.success ? parsedSpec.data : input.schedule,
+						timezone,
+						humanSchedule,
+						upcomingRuns,
+					},
+				},
+			};
+		}
+
+		case "schedule_manage": {
+			const action = typeof input.action === "string" ? input.action : "";
+			if (action === "dry_run") {
+				return { tier: 0, decision: "not-applicable" };
+			}
+			if (action === "pause" || action === "resume" || action === "run_now") {
+				return { tier: 1, decision: "not-applicable" };
+			}
+			if (action !== "update" && action !== "delete") {
+				return {
+					tier: 2,
+					decision: "user-approval",
+					reason: {
+						tier: 2,
+						code: "hitl_unknown_tool",
+						params: { toolName },
+					},
+				};
+			}
+
+			const jobId = typeof input.jobId === "string" ? input.jobId : "";
+			let currentJob: ScheduledJob | null = null;
+			if (deps && jobId) {
+				try {
+					const workspaceId = deps.workspaceId ?? DEFAULT_WORKSPACE_ID;
+					currentJob = await getScheduledJobById(deps.db, workspaceId, jobId);
+				} catch {
+					currentJob = null;
+				}
+			}
+
+			const patch = asRecord(input.patch);
+			const rawPatchTz = typeof patch.timezone === "string" ? patch.timezone.trim() : "";
+			const hasExplicitInvalidPatchTz =
+				action === "update" && rawPatchTz.length > 0 && !isValidIanaTimeZone(rawPatchTz);
+			const effectiveTz =
+				rawPatchTz && isValidIanaTimeZone(rawPatchTz)
+					? rawPatchTz
+					: currentJob && isValidIanaTimeZone(currentJob.timezone)
+						? currentJob.timezone
+						: "UTC";
+			const effectiveLocale: Locale =
+				patch.locale === "tr" || patch.locale === "en"
+					? patch.locale
+					: (currentJob?.locale ?? deps?.locale ?? "en");
+
+			let humanSchedule = currentJob?.humanSchedule ?? "";
+			let upcomingRuns = currentJob?.upcomingRuns ?? [];
+			if (action === "update") {
+				const candidateSpec = patch.schedule !== undefined ? patch.schedule : currentJob?.schedule;
+				const parsedSpec = ScheduleSpecSchema.safeParse(candidateSpec);
+				if (hasExplicitInvalidPatchTz) {
+					humanSchedule = "";
+					upcomingRuns = [];
+				} else if (parsedSpec.success) {
+					humanSchedule = describeScheduleHuman(parsedSpec.data, effectiveTz, effectiveLocale);
+					upcomingRuns =
+						patch.status === "paused"
+							? []
+							: computeUpcomingRuns(
+									parsedSpec.data,
+									effectiveTz,
+									new Date(),
+									3,
+									parsedSpec.data.kind === "once" ? 0 : (currentJob?.runCount ?? 0),
+								);
+				} else if (patch.schedule !== undefined) {
+					humanSchedule = "";
+					upcomingRuns = [];
+				}
+				if (patch.status === "paused") {
+					upcomingRuns = [];
+				}
+			}
+
+			const title =
+				action === "update" && typeof patch.title === "string"
+					? patch.title
+					: (currentJob?.title ?? jobId);
+			const accessMode =
+				action === "update" &&
+				(patch.accessMode === "read_write" || patch.accessMode === "read_only")
+					? patch.accessMode
+					: (currentJob?.accessMode ?? "read_only");
+
+			return {
+				tier: 2,
+				decision: "user-approval",
+				reason: {
+					tier: 2,
+					code: action === "update" ? "hitl_schedule_update" : "hitl_schedule_delete",
+					params: {
+						jobId,
+						action,
+						...(currentJob ? { title: currentJob.title } : {}),
+					},
+					preview: {
+						jobId,
+						action,
+						title,
+						accessMode,
+						timezone: effectiveTz,
+						humanSchedule,
+						upcomingRuns,
+						...(currentJob
+							? {
+									currentTitle: currentJob.title,
+									currentAccessMode: currentJob.accessMode,
+									currentTimezone: currentJob.timezone,
+									currentSchedule: currentJob.schedule,
+									currentHumanSchedule: currentJob.humanSchedule,
+									currentStatus: currentJob.status,
+								}
+							: {}),
+						...(action === "update" ? { patch } : {}),
+					},
 				},
 			};
 		}

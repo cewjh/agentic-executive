@@ -91,10 +91,8 @@ export async function purgeWorkspace(
 	if (env.WorkspaceHubAgent) {
 		try {
 			const hubId = env.WorkspaceHubAgent.idFromName(workspaceId);
-			const hubStub = env.WorkspaceHubAgent.get(hubId) as unknown as {
-				destroy?: () => Promise<void>;
-			};
-			await hubStub.destroy?.();
+			const hubStub = env.WorkspaceHubAgent.get(hubId);
+			await hubStub.destroy();
 		} catch {
 			// Missing DO or expected isolate abort on destroy() must never fail purge.
 		}

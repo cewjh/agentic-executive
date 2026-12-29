@@ -8,7 +8,6 @@ import {
 import { computeNextRunAt, isValidIanaTimeZone } from "../../shared/scheduling";
 import type { ScheduleSpec, WorkspaceHubState } from "../../shared/types";
 import { getWorkspaceById } from "../db/queries";
-import type { ScheduledJobWorkflowPayload } from "../env";
 import { computeRunIdempotencyKey } from "../scheduling/runner";
 import { countWorkspaceHubBadges, createInboxItem } from "../scheduling/service";
 
@@ -243,10 +242,8 @@ export class WorkspaceHubAgent extends Agent<Env, WorkspaceHubState> {
 					row.id,
 					scheduledForIso,
 				)}`;
-				const workflow = this.env
-					.SCHEDULED_JOB_WORKFLOW as unknown as Workflow<ScheduledJobWorkflowPayload>;
 				try {
-					await workflow.create({
+					await this.env.SCHEDULED_JOB_WORKFLOW.create({
 						id: deterministicId,
 						params: {
 							workspaceId,

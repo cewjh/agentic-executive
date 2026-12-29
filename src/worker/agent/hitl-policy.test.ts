@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("agents", () => ({
+	getAgentByName: vi.fn(),
+}));
+
 import { evaluateToolHitlPolicy } from "./hitl-policy";
 
 describe("Deterministic 4-tier HITL policy", () => {
@@ -160,5 +165,237 @@ describe("Deterministic 4-tier HITL policy", () => {
 	it("fails closed to user-approval for unknown tool names", async () => {
 		const unknown = await evaluateToolHitlPolicy("rogue_tool", {});
 		expect(unknown.decision).toBe("user-approval");
+	});
+
+	it("enforces deterministic HITL tiers for schedule_list, schedule_create, and all schedule_manage actions", async () => {
+		const listRes = await evaluateToolHitlPolicy("schedule_list", {});
+		expect(listRes.tier).toBe(0);
+		expect(listRes.decision).toBe("not-applicable");
+
+		const createRes = await evaluateToolHitlPolicy("schedule_create", {
+			title: "Morning Briefing",
+			prompt: "Summarize overdue P0 tasks.",
+			accessMode: "read_only",
+			timezone: "Europe/Istanbul",
+			locale: "en",
+			schedule: { kind: "daily", localTime: "09:00" },
+		});
+		expect(createRes.tier).toBe(2);
+		expect(createRes.decision).toBe("user-approval");
+		expect(createRes.reason?.code).toBe("hitl_schedule_create");
+		expect(createRes.reason?.params).toEqual({
+			title: "Morning Briefing",
+			accessMode: "read_only",
+			timezone: "Europe/Istanbul",
+		});
+		const createPreview = createRes.reason?.preview as {
+			humanSchedule: string;
+			upcomingRuns: string[];
+			accessMode: string;
+			timezone: string;
+		};
+		expect(createPreview.accessMode).toBe("read_only");
+		expect(createPreview.timezone).toBe("Europe/Istanbul");
+		expect(createPreview.humanSchedule).toContain("09:00");
+		expect(createPreview.upcomingRuns).toHaveLength(3);
+
+		// Partial/invalid schedule fails gracefully without throwing
+		const partialCreate = await evaluateToolHitlPolicy("schedule_create", {
+			title: "Incomplete",
+			timezone: "Not/A_Zone",
+			schedule: { kind: "cron", expression: "bad" },
+		});
+		expect(partialCreate.tier).toBe(2);
+		expect(partialCreate.decision).toBe("user-approval");
+		expect(partialCreate.reason?.params.timezone).toBe("UTC");
+		const partialPreview = partialCreate.reason?.preview as { upcomingRuns: string[] } | undefined;
+		expect(partialPreview?.upcomingRuns).toEqual([]);
+
+		// schedule_manage dry_run -> Tier 0
+		const dryRunRes = await evaluateToolHitlPolicy("schedule_manage", {
+			action: "dry_run",
+			jobId: "sched-1",
+		});
+		expect(dryRunRes.tier).toBe(0);
+		expect(dryRunRes.decision).toBe("not-applicable");
+
+		// schedule_manage pause | resume | run_now -> Tier 1
+		for (const action of ["pause", "resume", "run_now"]) {
+			const res = await evaluateToolHitlPolicy("schedule_manage", { action, jobId: "sched-1" });
+			expect(res.tier).toBe(1);
+			expect(res.decision).toBe("not-applicable");
+		}
+
+		// Mock D1 row hydration for update and delete
+		const mockRow = {
+			id: "sched-1",
+			workspace_id: "ws-alpha",
+			title: "Weekday Ops Brief",
+			prompt: "Check team workload.",
+			access_mode: "read_only",
+			schedule_spec_json: JSON.stringify({ kind: "daily", localTime: "08:30" }),
+			timezone: "UTC",
+			locale: "en",
+			status: "active",
+			next_run_at: "2026-12-30T08:30:00.000Z",
+			last_run_at: null,
+			run_count: 1,
+			consecutive_failures: 0,
+			last_error_code: null,
+			created_at: "2026-12-20T08:00:00.000Z",
+			updated_at: "2026-12-20T08:00:00.000Z",
+		};
+		let boundArgs: unknown[] = [];
+		const fakeDb = {
+			prepare: () => ({
+				bind: (...args: unknown[]) => {
+					boundArgs = args;
+					return {
+						first: async () => (args[0] === "ws-alpha" && args[1] === "sched-1" ? mockRow : null),
+					};
+				},
+			}),
+		} as unknown as D1Database;
+
+		const updateRes = await evaluateToolHitlPolicy(
+			"schedule_manage",
+			{
+				action: "update",
+				jobId: "sched-1",
+				patch: {
+					title: "Weekday Ops Brief v2",
+					schedule: { kind: "daily", localTime: "10:00" },
+					timezone: "Europe/Istanbul",
+				},
+			},
+			{ db: fakeDb, workspaceId: "ws-alpha" },
+		);
+		expect(boundArgs).toEqual(["ws-alpha", "sched-1"]);
+		expect(updateRes.tier).toBe(2);
+		expect(updateRes.decision).toBe("user-approval");
+		expect(updateRes.reason?.code).toBe("hitl_schedule_update");
+		const updatePreview = updateRes.reason?.preview as {
+			currentTitle: string;
+			title: string;
+			humanSchedule: string;
+			upcomingRuns: string[];
+			timezone: string;
+		};
+		expect(updatePreview.currentTitle).toBe("Weekday Ops Brief");
+		expect(updatePreview.title).toBe("Weekday Ops Brief v2");
+		expect(updatePreview.timezone).toBe("Europe/Istanbul");
+		expect(updatePreview.humanSchedule).toContain("10:00");
+		expect(updatePreview.upcomingRuns).toHaveLength(3);
+
+		const deleteRes = await evaluateToolHitlPolicy(
+			"schedule_manage",
+			{ action: "delete", jobId: "sched-1" },
+			{ db: fakeDb, workspaceId: "ws-alpha" },
+		);
+		expect(deleteRes.tier).toBe(2);
+		expect(deleteRes.decision).toBe("user-approval");
+		expect(deleteRes.reason?.code).toBe("hitl_schedule_delete");
+		const deletePreview = deleteRes.reason?.preview as {
+			currentTitle: string;
+			currentAccessMode: string;
+		};
+		expect(deletePreview.currentTitle).toBe("Weekday Ops Brief");
+		expect(deletePreview.currentAccessMode).toBe("read_only");
+
+		// Unknown schedule_manage action fails closed
+		const unknownAction = await evaluateToolHitlPolicy("schedule_manage", {
+			action: "nuke",
+			jobId: "sched-1",
+		});
+		expect(unknownAction.tier).toBe(2);
+		expect(unknownAction.decision).toBe("user-approval");
+		expect(unknownAction.reason?.code).toBe("hitl_unknown_tool");
+	});
+
+	it("defaults schedule_create timezone/locale from deps and omits upcomingRuns on invalid timezone or paused update", async () => {
+		const fakeDb = {
+			prepare: () => ({
+				bind: () => ({
+					first: async () => null,
+				}),
+			}),
+		} as unknown as D1Database;
+
+		const defaultedCreate = await evaluateToolHitlPolicy(
+			"schedule_create",
+			{
+				title: "Sabah Özeti",
+				prompt: "Geciken işleri özetle.",
+				accessMode: "read_only",
+				schedule: { kind: "daily", localTime: "09:00" },
+			},
+			{ db: fakeDb, workspaceId: "ws-tr", defaultTimeZone: "Europe/Istanbul", locale: "tr" },
+		);
+		expect(defaultedCreate.reason?.params.timezone).toBe("Europe/Istanbul");
+		const defaultedPreview = defaultedCreate.reason?.preview as {
+			timezone: string;
+			humanSchedule: string;
+			upcomingRuns: string[];
+		};
+		expect(defaultedPreview.timezone).toBe("Europe/Istanbul");
+		expect(defaultedPreview.humanSchedule).toContain("Her gün");
+		expect(defaultedPreview.humanSchedule).toContain("09:00");
+		expect(defaultedPreview.upcomingRuns).toHaveLength(3);
+
+		const invalidTzCreate = await evaluateToolHitlPolicy(
+			"schedule_create",
+			{
+				title: "Bad Zone",
+				prompt: "Check tasks.",
+				accessMode: "read_only",
+				timezone: "Not/A_Zone",
+				schedule: { kind: "daily", localTime: "09:00" },
+			},
+			{ db: fakeDb, workspaceId: "ws-tr", defaultTimeZone: "Europe/Istanbul", locale: "tr" },
+		);
+		const invalidTzPreview = invalidTzCreate.reason?.preview as {
+			humanSchedule: string;
+			upcomingRuns: string[];
+		};
+		expect(invalidTzPreview.upcomingRuns).toEqual([]);
+		expect(invalidTzPreview.humanSchedule).toBe("");
+
+		const mockActiveRow = {
+			id: "sched-pause",
+			workspace_id: "ws-tr",
+			title: "Daily Digest",
+			prompt: "Digest.",
+			access_mode: "read_only",
+			schedule_spec_json: JSON.stringify({ kind: "daily", localTime: "09:00" }),
+			timezone: "Europe/Istanbul",
+			locale: "tr",
+			status: "active",
+			next_run_at: "2026-12-30T06:00:00.000Z",
+			last_run_at: null,
+			run_count: 0,
+			consecutive_failures: 0,
+			last_error_code: null,
+			created_at: "2026-12-20T08:00:00.000Z",
+			updated_at: "2026-12-20T08:00:00.000Z",
+		};
+		const activeDb = {
+			prepare: () => ({
+				bind: () => ({
+					first: async () => mockActiveRow,
+				}),
+			}),
+		} as unknown as D1Database;
+
+		const pausedUpdate = await evaluateToolHitlPolicy(
+			"schedule_manage",
+			{
+				action: "update",
+				jobId: "sched-pause",
+				patch: { status: "paused" },
+			},
+			{ db: activeDb, workspaceId: "ws-tr", defaultTimeZone: "Europe/Istanbul", locale: "tr" },
+		);
+		const pausedPreview = pausedUpdate.reason?.preview as { upcomingRuns: string[] };
+		expect(pausedPreview.upcomingRuns).toEqual([]);
 	});
 });

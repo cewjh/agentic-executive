@@ -1,4 +1,4 @@
-import { type Agent, getAgentByName } from "agents";
+import { getAgentByName } from "agents";
 import {
 	type Locale,
 	MAX_ACTIVE_SCHEDULES_PER_WORKSPACE,
@@ -730,13 +730,8 @@ export async function notifyWorkspaceHub(env: AppEnv, workspaceId: string): Prom
 		return;
 	}
 	try {
-		const stub = await getAgentByName(
-			env.WorkspaceHubAgent as unknown as DurableObjectNamespace<Agent<Env>>,
-			workspaceId,
-		);
-		await (stub as unknown as { syncWorkspace: (id: string) => Promise<unknown> }).syncWorkspace(
-			workspaceId,
-		);
+		const stub = await getAgentByName(env.WorkspaceHubAgent, workspaceId);
+		await stub.syncWorkspace(workspaceId);
 	} catch (err) {
 		console.warn("[scheduling] notifyWorkspaceHub failed", workspaceId, err);
 	}

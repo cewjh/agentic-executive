@@ -7,6 +7,7 @@ import {
 	createUIMessageStream,
 	createUIMessageStreamResponse,
 	type GenerateTextOnFinishCallback,
+	type ModelMessage,
 	stepCountIs,
 	streamText,
 	type ToolSet,
@@ -19,6 +20,7 @@ import {
 	MAX_DAILY_CHAT_TURNS,
 	WORKSPACE_TTL_HOURS,
 } from "../../shared/constants";
+import { formatZonedTurnContext, isValidIanaTimeZone } from "../../shared/scheduling";
 import { ChatBodyOptionsSchema } from "../../shared/schemas";
 import type { ChatLimitNotice, ExecutiveAgentState } from "../../shared/types";
 import { getNextUtcMidnightIso, reserveChatTurn, touchWorkspaceIfStale } from "../db/queries";
@@ -29,8 +31,9 @@ import { checkChatBurstLimits } from "../security/rate-limit";
 import { parseAgentRoomName } from "../security/session";
 import { hydrateLatestTurnR2Attachments, stripHistoricalBase64Payloads } from "./history-hygiene";
 import { evaluateToolHitlPolicy } from "./hitl-policy";
-import { buildSystemPrompt, prepareAgentStep } from "./prompts";
+import { buildSystemPrompt, formatTurnContextBlock, prepareAgentStep } from "./prompts";
 import { createKbTools } from "./tools/kb-tools";
+import { createScheduleTools } from "./tools/schedule-tools";
 import { createRenderUiTool } from "./tools/ui-tools";
 import { createSerialQueue } from "./tools/workspace-tools";
 
@@ -41,6 +44,41 @@ const EXPIRY_CHECK_THROTTLE_MS = 3_600_000;
 function isUpstreamCapacityError(err: unknown): boolean {
 	const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err ?? "");
 	return /\b429\b|rate[-_\s]?limit|resource_exhausted|quota exceeded|too many requests/i.test(msg);
+}
+
+export function appendTurnContextToLastUserMessage(
+	messages: ModelMessage[],
+	turnContextBlock: string,
+): ModelMessage[] {
+	for (let i = messages.length - 1; i >= 0; i -= 1) {
+		const msg = messages[i];
+		if (!msg) {
+			continue;
+		}
+		if (msg.role !== "user") {
+			continue;
+		}
+		const updated = [...messages];
+		if (typeof msg.content === "string") {
+			updated[i] = {
+				...msg,
+				content: msg.content ? `${msg.content}\n\n${turnContextBlock}` : turnContextBlock,
+			};
+		} else if (Array.isArray(msg.content)) {
+			updated[i] = {
+				...msg,
+				content: [
+					...msg.content,
+					{
+						type: "text" as const,
+						text: msg.content.length === 0 ? turnContextBlock : `\n\n${turnContextBlock}`,
+					},
+				],
+			};
+		}
+		return updated;
+	}
+	return messages;
 }
 
 export function isToolApprovalFrame(message: unknown): boolean {
@@ -190,6 +228,13 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 			parsedBody.success && parsedBody.data.privacyMode
 				? parsedBody.data.privacyMode
 				: currentState.privacyMode;
+		const rawTimeZone = parsedBody.success ? parsedBody.data.timeZone : undefined;
+		const timeZone =
+			rawTimeZone && isValidIanaTimeZone(rawTimeZone)
+				? rawTimeZone
+				: currentState.timeZone && isValidIanaTimeZone(currentState.timeZone)
+					? currentState.timeZone
+					: "UTC";
 
 		const lastMessage = this.messages[this.messages.length - 1];
 		const isFreshUserTurn = options?.continuation !== true && lastMessage?.role === "user";
@@ -235,6 +280,7 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 				locale,
 				replyLanguageMode,
 				privacyMode,
+				timeZone,
 				quota: reserved.quota,
 			});
 			if (!reserved.allowed) {
@@ -251,13 +297,15 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 		} else if (
 			locale !== currentState.locale ||
 			replyLanguageMode !== currentState.replyLanguageMode ||
-			privacyMode !== currentState.privacyMode
+			privacyMode !== currentState.privacyMode ||
+			timeZone !== currentState.timeZone
 		) {
 			this.setState({
 				...currentState,
 				locale,
 				replyLanguageMode,
 				privacyMode,
+				timeZone,
 			});
 		}
 
@@ -315,7 +363,16 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 			threadId,
 			workspaceId,
 		);
-		const modelMessages = await convertToModelMessages(hydrated);
+		const modelMessages = appendTurnContextToLastUserMessage(
+			await convertToModelMessages(hydrated),
+			formatTurnContextBlock(formatZonedTurnContext(new Date(), timeZone, locale)),
+		);
+		const scheduleTools = createScheduleTools(this.env, {
+			workspaceId,
+			locale,
+			defaultTimeZone: timeZone,
+			replyLanguageMode,
+		});
 		const db = this.env.DB;
 		const ctx = this.ctx;
 
@@ -369,6 +426,7 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 							messages: modelMessages,
 							tools: {
 								...tools,
+								...scheduleTools,
 								render_ui: createRenderUiTool(locale, replyLanguageMode),
 							},
 							toolChoice: "auto",
@@ -401,6 +459,8 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 								const evaluation = await evaluateToolHitlPolicy(toolCall.toolName, toolCall.input, {
 									db,
 									workspaceId,
+									defaultTimeZone: timeZone,
+									locale,
 								});
 								if (evaluation.decision === "user-approval") {
 									return {

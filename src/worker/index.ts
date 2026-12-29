@@ -3,12 +3,15 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
 import { ExecutiveChatAgent } from "./agent/executive-chat-agent";
+import { WorkspaceHubAgent } from "./agent/workspace-hub-agent";
 import { handleScheduledCleanup } from "./cleanup/reaper";
 import { checkDatabaseHealth, getWorkspaceById, touchWorkspaceIfStale } from "./db/queries";
 import type { AppEnv } from "./env";
 import { chatAttachmentsRoutes } from "./routes/chat-attachments";
+import { inboxRoutes } from "./routes/inbox";
 import { kbRoutes } from "./routes/kb";
 import { pluginsRoutes } from "./routes/plugins";
+import { schedulesRoutes } from "./routes/schedules";
 import { sessionRoutes, type WorkerAppEnv } from "./routes/session";
 import { workspaceRoutes } from "./routes/workspace";
 import { isSameOrigin, validateWebSocketOrigin } from "./security/guards";
@@ -21,6 +24,7 @@ import {
 	resolveSessionSecret,
 } from "./security/session";
 import { KnowledgeIngestWorkflow } from "./workflows/kb-ingest-workflow";
+import { ScheduledJobWorkflow } from "./workflows/scheduled-job-workflow";
 
 const app = new Hono<WorkerAppEnv>();
 
@@ -132,6 +136,8 @@ const PROTECTED_API_PREFIXES = [
 	"/api/workspace",
 	"/api/kb",
 	"/api/chat/attachments",
+	"/api/schedules",
+	"/api/inbox",
 ] as const;
 
 app.use("/api/*", async (c, next) => {
@@ -149,6 +155,8 @@ app.route("/api/plugins", pluginsRoutes);
 app.route("/api/workspace", workspaceRoutes);
 app.route("/api/kb", kbRoutes);
 app.route("/api/chat/attachments", chatAttachmentsRoutes);
+app.route("/api/schedules", schedulesRoutes);
+app.route("/api/inbox", inboxRoutes);
 
 app.all("/agents/*", async (c) => {
 	const guardAgent = async (
@@ -172,7 +180,7 @@ app.all("/agents/*", async (c) => {
 				return jsonErrorResponse("forbidden_origin", 403);
 			}
 		}
-		if (route.className !== "ExecutiveChatAgent") {
+		if (route.className !== "ExecutiveChatAgent" && route.className !== "WorkspaceHubAgent") {
 			return jsonErrorResponse("agent_not_found", 404);
 		}
 		if (!resolveSessionSecret(c.env)) {
@@ -186,8 +194,12 @@ app.all("/agents/*", async (c) => {
 		if (!ws || new Date(ws.expiresAt).getTime() <= Date.now()) {
 			return jsonErrorResponse("session_required", 401);
 		}
-		const parsed = parseAgentRoomName(route.name);
-		if (!parsed || parsed.workspaceId !== workspaceId) {
+		if (route.className === "ExecutiveChatAgent") {
+			const parsed = parseAgentRoomName(route.name);
+			if (!parsed || parsed.workspaceId !== workspaceId) {
+				return jsonErrorResponse("forbidden_room", 403);
+			}
+		} else if (route.name !== workspaceId) {
 			return jsonErrorResponse("forbidden_room", 403);
 		}
 		const clientIp = getClientIp(req);
@@ -210,7 +222,7 @@ app.all("/agents/*", async (c) => {
 	return response ?? c.json({ ok: false, error: "agent_not_found" }, 404);
 });
 
-export { ExecutiveChatAgent, KnowledgeIngestWorkflow };
+export { ExecutiveChatAgent, KnowledgeIngestWorkflow, ScheduledJobWorkflow, WorkspaceHubAgent };
 export default {
 	fetch: app.fetch,
 	async scheduled(controller, env) {

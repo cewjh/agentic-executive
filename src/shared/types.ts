@@ -334,6 +334,7 @@ export interface ExecutiveAgentState {
 	locale: Locale;
 	replyLanguageMode: ReplyLanguageMode;
 	privacyMode: PrivacyMode;
+	timeZone?: string;
 	quota?: WorkspaceQuota;
 }
 

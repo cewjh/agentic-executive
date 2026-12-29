@@ -667,6 +667,60 @@ describe("Multi-tenant isolation, rate limits, quotas, security guards & TTL rea
 				createMockCtx(),
 			);
 			expect([400, 404]).toContain(unknownDo.status);
+
+			// WorkspaceHubAgent: mismatched workspaceId -> 403 forbidden_room
+			const crossHub = await worker.fetch(
+				new Request(`http://localhost/agents/workspace-hub-agent/${wsA.workspaceId}`, {
+					headers: {
+						Origin: "http://localhost",
+						"Sec-Fetch-Site": "same-origin",
+						Cookie: wsB.cookie,
+					},
+				}),
+				TEST_ENV,
+				createMockCtx(),
+			);
+			expect(crossHub.status).toBe(403);
+			expect(await crossHub.json()).toEqual({ ok: false, error: "forbidden_room" });
+
+			// WorkspaceHubAgent: suffixed room name (non-exact workspaceId) -> 403 forbidden_room
+			const suffixedHub = await worker.fetch(
+				new Request(`http://localhost/agents/workspace-hub-agent/${wsA.workspaceId}--extra`, {
+					headers: {
+						Origin: "http://localhost",
+						"Sec-Fetch-Site": "same-origin",
+						Cookie: wsA.cookie,
+					},
+				}),
+				TEST_ENV,
+				createMockCtx(),
+			);
+			expect(suffixedHub.status).toBe(403);
+			expect(await suffixedHub.json()).toEqual({ ok: false, error: "forbidden_room" });
+
+			// WorkspaceHubAgent: missing Origin on WS upgrade -> 403
+			const hubMissingOrigin = await worker.fetch(
+				new Request(`http://localhost/agents/workspace-hub-agent/${wsA.workspaceId}`, {
+					headers: { Upgrade: "websocket", Cookie: wsA.cookie },
+				}),
+				TEST_ENV,
+				createMockCtx(),
+			);
+			expect(hubMissingOrigin.status).toBe(403);
+
+			// WorkspaceHubAgent: exact route.name === workspaceId passes guard
+			const ownHub = await worker.fetch(
+				new Request(`http://localhost/agents/workspace-hub-agent/${wsA.workspaceId}`, {
+					headers: {
+						Origin: "http://localhost",
+						"Sec-Fetch-Site": "same-origin",
+						Cookie: wsA.cookie,
+					},
+				}),
+				TEST_ENV,
+				createMockCtx(),
+			);
+			expect([401, 403]).not.toContain(ownHub.status);
 		});
 	});
 
@@ -1008,6 +1062,14 @@ describe("Multi-tenant isolation, rate limits, quotas, security guards & TTL rea
 				env.DB.prepare(
 					"INSERT INTO workspace_usage (workspace_id, day, chat_turns, kb_uploads) VALUES (?, ?, 3, 1)",
 				).bind(expiredWs, getUtcDayString(pastDate)),
+				env.DB.prepare(
+					`INSERT INTO job_runs (id, workspace_id, job_id, trigger_type, scheduled_for, status, summary_markdown, actions_json, skip_reason, error_code, error_message, started_at, finished_at)
+					 VALUES (?, ?, ?, 'scheduled', ?, 'completed', 'Expired run', '[]', NULL, NULL, NULL, ?, ?)`,
+				).bind("run-exp-1", expiredWs, `${expiredWs}-sched-brief`, pastIso, pastIso, pastIso),
+				env.DB.prepare(
+					`INSERT INTO job_idempotency_keys (key, workspace_id, job_id, run_id, created_at)
+					 VALUES (?, ?, ?, ?, ?)`,
+				).bind("idem-exp-1", expiredWs, `${expiredWs}-sched-brief`, "run-exp-1", pastIso),
 			]);
 
 			const docsIndex = makeTrackedVectorIndex();
@@ -1039,6 +1101,10 @@ describe("Multi-tenant isolation, rate limits, quotas, security guards & TTL rea
 				"kb_documents",
 				"kb_document_chunks",
 				"kb_memories",
+				"scheduled_jobs",
+				"job_runs",
+				"inbox_items",
+				"job_idempotency_keys",
 			]) {
 				const col = table === "workspaces" ? "id" : "workspace_id";
 				const row = await env.DB.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE ${col} = ?`)

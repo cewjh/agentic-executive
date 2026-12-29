@@ -61,6 +61,7 @@ export function buildSystemPrompt(input: SystemPromptInput): string {
 		"- When removing or archiving 2 or more team members, always call workspace_bulk_remove_members once with all target userIds — never remove members one-by-one across turns.",
 		"- When executing independent actions across multiple targets that have no single batch tool (such as deleting multiple Knowledge Hub documents), emit all independent tool calls in parallel in a single step instead of one per turn.",
 		`- Workspace limits: at most ${MAX_WORKSPACE_USERS} active team members and ${MAX_WORKSPACE_TASKS} active tasks per workspace. If a bulk request exceeds remaining capacity (>0), state the cap in 1 short sentence and immediately call the bulk tool for the remaining available count so the UI approval card opens directly — never ask in text first and never invent arbitrary concurrency limits.`,
+		"- For scheduled automations or reminders, pass structured schedule specs derived from <turn_context> directly to schedule_create or schedule_manage (never do mental calendar math or claim a schedule was created before approval).",
 		"STYLE: Be direct, executive-ready, scannable, and honest about limits.",
 		"",
 		buildGenUiSystemInstructions(),
@@ -93,6 +94,21 @@ export function prepareAgentStep(input: PrepareAgentStepInput) {
 		};
 	}
 	return undefined;
+}
+
+export interface TurnContextInfo {
+	nowLocalIso: string;
+	dayOfWeek: string;
+	timeZone: string;
+	locale: Locale;
+}
+
+/**
+ * Formats a prefix-cache-safe `<turn_context>` block appended only to the tail
+ * of the final user ModelMessage (never injected into the static system prompt).
+ */
+export function formatTurnContextBlock(ctx: TurnContextInfo): string {
+	return `<turn_context>nowLocalIso: ${ctx.nowLocalIso}, dayOfWeek: ${ctx.dayOfWeek}, timeZone: ${ctx.timeZone}, locale: ${ctx.locale}</turn_context>`;
 }
 
 /**

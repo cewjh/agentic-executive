@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { KnowledgeManifest } from "../kb/manifest";
-import { buildPostRagLanguageAnchor, buildSystemPrompt, prepareAgentStep } from "./prompts";
+import {
+	buildPostRagLanguageAnchor,
+	buildSystemPrompt,
+	formatTurnContextBlock,
+	prepareAgentStep,
+} from "./prompts";
 
 describe("Bilingual prompts & post-RAG reply-language anchor", () => {
 	it("includes standalone notice when no plugins are enabled", () => {
@@ -119,5 +124,28 @@ describe("Bilingual prompts & post-RAG reply-language anchor", () => {
 		expect(finalOverride?.toolChoice).toBe("none");
 		expect(finalOverride?.instructions).toContain("BASE");
 		expect(finalOverride?.instructions).toContain("FINAL STEP NOTICE");
+	});
+
+	it("includes scheduling rule in static system prompt and formats prefix-cache-safe turn context", () => {
+		const prompt = buildSystemPrompt({
+			locale: "en",
+			replyLanguageMode: "auto",
+			enabledPlugins: ["workspace-hub"],
+			standaloneMode: false,
+		});
+		expect(prompt).toContain("schedule_create");
+		expect(prompt).toContain("schedule_manage");
+		expect(prompt).toContain("never do mental calendar math");
+		expect(prompt).not.toContain("nowLocalIso:");
+
+		const block = formatTurnContextBlock({
+			nowLocalIso: "2026-12-29T09:15:00+03:00",
+			dayOfWeek: "Tuesday",
+			timeZone: "Europe/Istanbul",
+			locale: "en",
+		});
+		expect(block).toBe(
+			"<turn_context>nowLocalIso: 2026-12-29T09:15:00+03:00, dayOfWeek: Tuesday, timeZone: Europe/Istanbul, locale: en</turn_context>",
+		);
 	});
 });
