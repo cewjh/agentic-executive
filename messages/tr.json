@@ -421,6 +421,7 @@
 	"chat_limit_global_capacity": "Demo günlük kapasitesine ulaştı · 00:00 UTC'de yenilenir.",
 	"chat_limit_message_too_long": "Mesaj {limit} karakter sınırını aşıyor.",
 	"chat_limit_tool_call_failed": "Bir işlem tamamlanmadan kesildi. Tekrar deneyin veya daha küçük bir grup kullanın.",
+	"chat_limit_stream_interrupted": "Yanıt tamamlanmadan kesildi. Tamamlanan işlemler kaydedildi — devam etmek için tekrar deneyebilirsiniz.",
 	"chat_thread_limit_reached": "En fazla {limit} sohbet açılabilir. Yeni sohbet için birini silin.",
 	"chat_att_limit_reached": "Mesaj başına en fazla {limit} dosya eklenebilir.",
 

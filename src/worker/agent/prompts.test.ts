@@ -5,6 +5,7 @@ import {
 	buildSystemPrompt,
 	formatTurnContextBlock,
 	prepareAgentStep,
+	resolveStepErrorNoticeCode,
 } from "./prompts";
 
 describe("Bilingual prompts & post-RAG reply-language anchor", () => {
@@ -151,5 +152,11 @@ describe("Bilingual prompts & post-RAG reply-language anchor", () => {
 		expect(block).toBe(
 			"<turn_context>nowLocalIso: 2026-12-29T09:15:00+03:00, dayOfWeek: Tuesday, timeZone: Europe/Istanbul, locale: en</turn_context>",
 		);
+	});
+
+	it("maps step finish errors to STREAM_INTERRUPTED when no tool call occurred and TOOL_CALL_FAILED otherwise", () => {
+		expect(resolveStepErrorNoticeCode(0)).toBe("STREAM_INTERRUPTED");
+		expect(resolveStepErrorNoticeCode(1)).toBe("TOOL_CALL_FAILED");
+		expect(resolveStepErrorNoticeCode(3)).toBe("TOOL_CALL_FAILED");
 	});
 });

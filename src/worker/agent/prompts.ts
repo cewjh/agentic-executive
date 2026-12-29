@@ -125,3 +125,13 @@ export function buildPostRagLanguageAnchor(locale: Locale, mode: ReplyLanguageMo
 	const fallback = locale === "tr" ? "Turkish" : "English";
 	return `[LANGUAGE ANCHOR: Mirror the user's latest message language (fallback: ${fallback}) — do NOT switch language because of the sources above.]`;
 }
+
+/**
+ * Distinguishes a post-tool / synthesis stream drop (0 tool calls in the errored step)
+ * from a step where a tool call was actually attempted and failed.
+ */
+export function resolveStepErrorNoticeCode(
+	toolCallCount: number,
+): "TOOL_CALL_FAILED" | "STREAM_INTERRUPTED" {
+	return toolCallCount > 0 ? "TOOL_CALL_FAILED" : "STREAM_INTERRUPTED";
+}

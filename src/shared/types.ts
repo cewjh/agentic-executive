@@ -323,7 +323,8 @@ export interface ChatLimitNotice {
 		| "DEMO_CAPACITY_REACHED"
 		| "MESSAGE_TOO_LONG"
 		| "TOO_MANY_ATTACHMENTS"
-		| "TOOL_CALL_FAILED";
+		| "TOOL_CALL_FAILED"
+		| "STREAM_INTERRUPTED";
 	retryAfterSec?: number;
 	resetAt?: string;
 	used?: number;

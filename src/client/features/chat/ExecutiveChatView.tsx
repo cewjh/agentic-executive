@@ -94,6 +94,7 @@ export interface ExecutiveChatViewProps {
 	memories: readonly KbMemory[];
 	documents: readonly KbDocument[];
 	onRefreshData: () => Promise<void>;
+	onRefreshScheduling?: () => Promise<void>;
 	onUndoAudit: (auditId: string, scope: "workspace" | "kb") => Promise<boolean>;
 	onResolveConflict: (
 		id: string,
@@ -120,7 +121,8 @@ function parseChatLimitNotice(raw: unknown): ChatLimitNotice | null {
 		code !== "DEMO_CAPACITY_REACHED" &&
 		code !== "MESSAGE_TOO_LONG" &&
 		code !== "TOO_MANY_ATTACHMENTS" &&
-		code !== "TOOL_CALL_FAILED"
+		code !== "TOOL_CALL_FAILED" &&
+		code !== "STREAM_INTERRUPTED"
 	) {
 		return null;
 	}
@@ -158,6 +160,7 @@ function ChatSession({
 	memories,
 	documents,
 	onRefreshData,
+	onRefreshScheduling,
 	onUndoAudit,
 	onResolveConflict,
 	onUserMessageTitle,
@@ -267,7 +270,7 @@ function ChatSession({
 		},
 		onTurnEnd: () => {
 			setLiveStatus(null);
-			void onRefreshData();
+			void onRefreshData().catch(() => {});
 		},
 	});
 
@@ -290,9 +293,9 @@ function ChatSession({
 			}
 		}
 		if (hasNewCompletion) {
-			void onRefreshData();
+			void (onRefreshScheduling ? onRefreshScheduling() : onRefreshData()).catch(() => {});
 		}
-	}, [messages, onRefreshData]);
+	}, [messages, onRefreshData, onRefreshScheduling]);
 
 	const dailyQuotaExceeded =
 		limitNotice?.code === "DAILY_CHAT_QUOTA_EXCEEDED" ||
@@ -326,6 +329,9 @@ function ChatSession({
 		limitNoticeTone = "warn";
 	} else if (limitNotice?.code === "TOOL_CALL_FAILED") {
 		limitNoticeText = m.chat_limit_tool_call_failed();
+		limitNoticeTone = "warn";
+	} else if (limitNotice?.code === "STREAM_INTERRUPTED") {
+		limitNoticeText = m.chat_limit_stream_interrupted();
 		limitNoticeTone = "warn";
 	}
 
@@ -406,7 +412,8 @@ function ChatSession({
 			setLimitNotice((cur) =>
 				cur?.code === "MESSAGE_TOO_LONG" ||
 				cur?.code === "TOO_MANY_ATTACHMENTS" ||
-				cur?.code === "TOOL_CALL_FAILED"
+				cur?.code === "TOOL_CALL_FAILED" ||
+				cur?.code === "STREAM_INTERRUPTED"
 					? null
 					: cur,
 			);
@@ -541,7 +548,7 @@ function ChatSession({
 						onInspectMember={(userId) => openSidePane({ kind: "member", userId })}
 						onOpenKnowledge={() => setSurface("knowledge")}
 						onOpenAutomations={() => setSurface("automations")}
-						onIngestComplete={() => void onRefreshData()}
+						onIngestComplete={() => void onRefreshData().catch(() => {})}
 					/>
 				)}
 			</div>
@@ -562,7 +569,8 @@ function ChatSession({
 						setLimitNotice((cur) =>
 							cur?.code === "MESSAGE_TOO_LONG" ||
 							cur?.code === "TOO_MANY_ATTACHMENTS" ||
-							cur?.code === "TOOL_CALL_FAILED"
+							cur?.code === "TOOL_CALL_FAILED" ||
+							cur?.code === "STREAM_INTERRUPTED"
 								? null
 								: cur,
 						);
@@ -601,6 +609,7 @@ export function ExecutiveChatView({
 	memories,
 	documents,
 	onRefreshData,
+	onRefreshScheduling,
 	onUndoAudit,
 	onResolveConflict,
 }: ExecutiveChatViewProps) {
@@ -744,6 +753,7 @@ export function ExecutiveChatView({
 				memories={memories}
 				documents={documents}
 				onRefreshData={onRefreshData}
+				onRefreshScheduling={onRefreshScheduling}
 				onUndoAudit={onUndoAudit}
 				onResolveConflict={onResolveConflict}
 				onUserMessageTitle={handleUserMessageTitle}

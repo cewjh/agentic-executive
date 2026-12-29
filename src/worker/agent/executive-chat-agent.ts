@@ -31,7 +31,12 @@ import { checkChatBurstLimits } from "../security/rate-limit";
 import { parseAgentRoomName } from "../security/session";
 import { hydrateLatestTurnR2Attachments, stripHistoricalBase64Payloads } from "./history-hygiene";
 import { evaluateToolHitlPolicy } from "./hitl-policy";
-import { buildSystemPrompt, formatTurnContextBlock, prepareAgentStep } from "./prompts";
+import {
+	buildSystemPrompt,
+	formatTurnContextBlock,
+	prepareAgentStep,
+	resolveStepErrorNoticeCode,
+} from "./prompts";
 import { createKbTools } from "./tools/kb-tools";
 import { createScheduleTools } from "./tools/schedule-tools";
 import { createRenderUiTool } from "./tools/ui-tools";
@@ -484,7 +489,7 @@ export class ExecutiveChatAgent extends AIChatAgent<Env, ExecutiveAgentState> {
 											toolCallCount: event.toolCalls.length,
 										},
 									);
-									emitLimit({ code: "TOOL_CALL_FAILED" });
+									emitLimit({ code: resolveStepErrorNoticeCode(event.toolCalls.length) });
 									void telemetry.flush(ctx);
 								}
 							},

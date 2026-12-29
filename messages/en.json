@@ -421,6 +421,7 @@
 	"chat_limit_global_capacity": "Demo capacity reached · resets at 00:00 UTC.",
 	"chat_limit_message_too_long": "Message exceeds {limit} character limit.",
 	"chat_limit_tool_call_failed": "An action was interrupted before finishing. Retry or use a smaller batch.",
+	"chat_limit_stream_interrupted": "The response was interrupted before finishing. Any completed actions were already saved — retry to continue.",
 	"chat_thread_limit_reached": "Maximum of {limit} threads reached. Delete one to create a new thread.",
 	"chat_att_limit_reached": "Maximum of {limit} attachments per message.",
 

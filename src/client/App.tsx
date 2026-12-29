@@ -85,6 +85,7 @@ import {
 	updateUser,
 	uploadKbDocument,
 } from "./lib/api";
+import { type CoalescedAsyncTask, createCoalescedAsyncTask } from "./lib/refresh-coalescer";
 import * as m from "./paraglide/messages.js";
 import { useLocale } from "./providers/LocaleProvider";
 import { useShell } from "./providers/ShellProvider";
@@ -246,6 +247,49 @@ export function App() {
 		setInboxItems(nextInbox.items);
 	}, []);
 
+	const refreshWorkspaceRef = useRef(refreshWorkspace);
+	refreshWorkspaceRef.current = refreshWorkspace;
+	const refreshKbRef = useRef(refreshKb);
+	refreshKbRef.current = refreshKb;
+	const refreshSchedulingRef = useRef(refreshScheduling);
+	refreshSchedulingRef.current = refreshScheduling;
+	const refreshSessionRef = useRef(refreshSession);
+	refreshSessionRef.current = refreshSession;
+	const markLocalSchedulingMutationRef = useRef(markLocalSchedulingMutation);
+	markLocalSchedulingMutationRef.current = markLocalSchedulingMutation;
+
+	const chatSchedulingCoalescerRef = useRef<CoalescedAsyncTask | null>(null);
+	if (!chatSchedulingCoalescerRef.current) {
+		chatSchedulingCoalescerRef.current = createCoalescedAsyncTask(async () => {
+			markLocalSchedulingMutationRef.current();
+			await refreshSchedulingRef.current();
+		}, 2000);
+	}
+
+	const chatDataCoalescerRef = useRef<CoalescedAsyncTask | null>(null);
+	if (!chatDataCoalescerRef.current) {
+		chatDataCoalescerRef.current = createCoalescedAsyncTask(async () => {
+			markLocalSchedulingMutationRef.current();
+			const schedulingTask = chatSchedulingCoalescerRef.current
+				? chatSchedulingCoalescerRef.current.run()
+				: refreshSchedulingRef.current();
+			await Promise.all([
+				refreshWorkspaceRef.current(),
+				refreshKbRef.current(),
+				refreshSessionRef.current(),
+				schedulingTask,
+			]);
+		}, 0);
+	}
+
+	const handleChatSchedulingRefresh = useCallback(async () => {
+		await chatSchedulingCoalescerRef.current?.run({ force: true });
+	}, []);
+
+	const handleChatRefreshData = useCallback(async () => {
+		await chatDataCoalescerRef.current?.run();
+	}, []);
+
 	const handleHubRevisionChange = useCallback(
 		(nextState: WorkspaceHubState, prevState: WorkspaceHubState | null) => {
 			const hasNewInboxItem =
@@ -312,6 +356,8 @@ export function App() {
 			setPaneEditMember(null);
 			setHubState(EMPTY_WORKSPACE_HUB_STATE);
 			setHubConnected(false);
+			chatSchedulingCoalescerRef.current?.reset();
+			chatDataCoalescerRef.current?.reset();
 			setSession(fresh);
 			const [nextPlugins] = await Promise.all([
 				fetchPlugins(),
@@ -942,14 +988,8 @@ export function App() {
 				users={users}
 				memories={kbMemories}
 				documents={kbDocuments}
-				onRefreshData={async () => {
-					await Promise.all([
-						refreshWorkspace(),
-						refreshKb(),
-						refreshScheduling(),
-						refreshSession(),
-					]);
-				}}
+				onRefreshData={handleChatRefreshData}
+				onRefreshScheduling={handleChatSchedulingRefresh}
 				onUndoAudit={handleUndoAudit}
 				onResolveConflict={async (id, resolution) => {
 					try {
