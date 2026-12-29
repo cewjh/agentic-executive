@@ -238,24 +238,23 @@ export function App() {
 	}, []);
 
 	const refreshScheduling = useCallback(async () => {
-		markLocalSchedulingMutation();
 		const [nextSchedules, nextInbox] = await Promise.all([
 			fetchSchedules(),
 			fetchInboxItems({ limit: 50 }),
 		]);
 		setSchedules(nextSchedules);
 		setInboxItems(nextInbox.items);
-	}, [markLocalSchedulingMutation]);
+	}, []);
 
 	const handleHubRevisionChange = useCallback(
 		(nextState: WorkspaceHubState, prevState: WorkspaceHubState | null) => {
-			if (Date.now() < suppressHubRefreshUntilRef.current) {
-				return;
-			}
 			const hasNewInboxItem =
 				nextState.unreadPassiveCount >
 					(prevState?.unreadPassiveCount ?? nextState.unreadPassiveCount) ||
 				nextState.unreadAlertCount > (prevState?.unreadAlertCount ?? nextState.unreadAlertCount);
+			if (Date.now() < suppressHubRefreshUntilRef.current && !hasNewInboxItem) {
+				return;
+			}
 			const refreshes: Array<Promise<unknown>> = [refreshScheduling()];
 			if (hasNewInboxItem) {
 				refreshes.push(refreshWorkspace(), refreshKb());
@@ -274,6 +273,7 @@ export function App() {
 
 	const refreshAll = useCallback(async () => {
 		setLoadError(false);
+		markLocalSchedulingMutation();
 		try {
 			// Bootstrap signed session cookie BEFORE parallel API calls to avoid first-visit race
 			const nextSession = await fetchSession();
@@ -294,7 +294,7 @@ export function App() {
 		} finally {
 			setLoading(false);
 		}
-	}, [refreshWorkspace, refreshKb, refreshScheduling, pushToast]);
+	}, [markLocalSchedulingMutation, refreshWorkspace, refreshKb, refreshScheduling, pushToast]);
 
 	const handleResetSession = useCallback(async () => {
 		if (resettingSession) return;

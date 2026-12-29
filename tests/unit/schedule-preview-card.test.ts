@@ -244,6 +244,66 @@ describe("SchedulePreviewCard & MessageList scheduling integration", () => {
 		expect(deniedHtml).toContain("Open in Automations");
 	});
 
+	it("renders settled dry_run summaryMarkdown and skipped skipReason inside Test preview card", () => {
+		const dryRunMsg = {
+			id: "m-sched-dry-run",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-schedule_manage",
+					toolCallId: "tc-sm-dry-1",
+					state: "output-available",
+					input: { action: "dry_run", jobId: "job-1" },
+					output: {
+						ok: true,
+						action: "dry_run",
+						result: {
+							status: "completed",
+							triggerType: "dry_run",
+							summaryMarkdown: "2 overdue P0 tasks need reassignment before Friday.",
+							actions: [],
+							skipped: false,
+						},
+					},
+				},
+			],
+		} as unknown as UIMessage;
+
+		const dryRunHtml = renderMessages([dryRunMsg]);
+		expect(dryRunHtml).toContain("Test");
+		expect(dryRunHtml).toContain("2 overdue P0 tasks need reassignment before Friday.");
+		expect(dryRunHtml).toContain("Open in Automations");
+
+		const skippedDryRunMsg = {
+			id: "m-sched-dry-skip",
+			role: "assistant",
+			parts: [
+				{
+					type: "tool-schedule_manage",
+					toolCallId: "tc-sm-dry-2",
+					state: "output-available",
+					input: { action: "dry_run", jobId: "job-1" },
+					output: {
+						ok: true,
+						action: "dry_run",
+						result: {
+							status: "skipped",
+							triggerType: "dry_run",
+							summaryMarkdown: "",
+							actions: [],
+							skipped: true,
+							skipReason: "No overdue P0 tasks matched your condition.",
+						},
+					},
+				},
+			],
+		} as unknown as UIMessage;
+
+		const skippedHtml = renderMessages([skippedDryRunMsg]);
+		expect(skippedHtml).toContain("Test");
+		expect(skippedHtml).toContain("No overdue P0 tasks matched your condition.");
+	});
+
 	it("renders trace labels for schedule_list, schedule_create, and schedule_manage", () => {
 		expect(traceLabelForTool("schedule_list")).toBe("Checking automations…");
 		expect(traceLabelForTool("schedule_create")).toBe("Preparing automation…");

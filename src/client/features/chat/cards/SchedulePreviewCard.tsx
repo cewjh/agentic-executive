@@ -180,7 +180,11 @@ export function SchedulePreviewCard({
 		const isFailed = approvalState === "error" || rawOutput.ok === false;
 		const isSkipped = !isDenied && !isFailed && outputResult.skipped === true;
 		const dryRunSummary =
-			isDryRun && typeof outputResult.summary === "string" ? outputResult.summary.trim() : "";
+			isDryRun && typeof outputResult.summaryMarkdown === "string"
+				? outputResult.summaryMarkdown.trim()
+				: "";
+		const dryRunSkipReason =
+			isDryRun && typeof outputResult.skipReason === "string" ? outputResult.skipReason.trim() : "";
 
 		const summary = isDenied
 			? m.chat_card_schedule_declined()
@@ -274,7 +278,9 @@ export function SchedulePreviewCard({
 					>
 						<p>{m.auto_dry_run_notice()}</p>
 						{isSkipped ? (
-							<p style={{ color: "var(--ink-muted)" }}>{m.auto_dry_run_skipped()}</p>
+							<p style={{ color: "var(--ink-muted)" }}>
+								{dryRunSkipReason || m.auto_dry_run_skipped()}
+							</p>
 						) : (
 							dryRunSummary && (
 								<p className="line-clamp-3 break-words" style={{ color: "var(--ink-primary)" }}>

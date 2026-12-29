@@ -247,7 +247,12 @@ export function LeftRail({
 													color: "var(--accent-primary-ink)",
 												}}
 											>
-												{inboxUnreadAlertCount > 9 ? "9+" : inboxUnreadAlertCount}
+												<span aria-hidden="true">
+													{inboxUnreadAlertCount > 9 ? "9+" : inboxUnreadAlertCount}
+												</span>
+												<span className="sr-only">
+													{m.nav_inbox_unread_alert_aria({ count: inboxUnreadAlertCount })}
+												</span>
 											</span>
 										)}
 										{compact && hasPassiveUnread && (
