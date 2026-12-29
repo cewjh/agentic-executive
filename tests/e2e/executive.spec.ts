@@ -33,6 +33,25 @@ function attachDiagnostics(page: Page): { diag: PageDiagnostics; detach: () => v
 	};
 }
 
+async function waitForThemeSettled(page: Page, theme: "light" | "dark") {
+	await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+	await page.evaluate(
+		() =>
+			new Promise<void>((resolve) => {
+				requestAnimationFrame(() => {
+					requestAnimationFrame(() => {
+						const anims = document.getAnimations();
+						if (anims.length === 0) {
+							resolve();
+							return;
+						}
+						void Promise.allSettled(anims.map((a) => a.finished)).then(() => resolve());
+					});
+				});
+			}),
+	);
+}
+
 function assertCleanDiagnostics(diag: PageDiagnostics) {
 	expect(diag.pageErrors, `pageerrors: ${diag.pageErrors.join(" | ")}`).toEqual([]);
 	expect(diag.consoleErrors, `console.error: ${diag.consoleErrors.join(" | ")}`).toEqual([]);
@@ -40,8 +59,8 @@ function assertCleanDiagnostics(diag: PageDiagnostics) {
 }
 
 test.describe("Agentic Executive critical E2E journeys", () => {
-	// Share one browser context across tests 1-6 (and as Context A in test 7) so the
-	// entire 7-test suite mints only 3 sessions total, staying inside RL_SESSION: 5/60s.
+	// Share one browser context across tests 1-6 & 8 (and as Context A in test 7) so the
+	// entire 8-test suite mints only 3 sessions total, staying inside RL_SESSION: 5/60s.
 	test.describe.configure({ mode: "serial" });
 
 	let sharedContext: BrowserContext;
@@ -72,7 +91,7 @@ test.describe("Agentic Executive critical E2E journeys", () => {
 
 			// Light mode audit
 			await page.getByRole("button", { name: "Light" }).click();
-			await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+			await waitForThemeSettled(page, "light");
 			const lightResults = await new AxeBuilder({ page })
 				.withTags(["wcag2a", "wcag2aa", "wcag21aa"])
 				.analyze();
@@ -86,7 +105,7 @@ test.describe("Agentic Executive critical E2E journeys", () => {
 
 			// Dark mode audit
 			await page.getByRole("button", { name: "Dark" }).click();
-			await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+			await waitForThemeSettled(page, "dark");
 			const darkResults = await new AxeBuilder({ page })
 				.withTags(["wcag2a", "wcag2aa", "wcag21aa"])
 				.analyze();
@@ -100,6 +119,7 @@ test.describe("Agentic Executive critical E2E journeys", () => {
 
 			// Restore light mode
 			await page.getByRole("button", { name: "Light" }).click();
+			await waitForThemeSettled(page, "light");
 			assertCleanDiagnostics(diag);
 		} finally {
 			detach();
@@ -318,6 +338,177 @@ test.describe("Agentic Executive critical E2E journeys", () => {
 			detachA();
 			detachB?.();
 			await contextB.close();
+		}
+	});
+
+	test("8. Inbox & Automations pass WCAG AA, support handoff/CRUD/toggle, and switch TR/EN without reload", async () => {
+		const page = sharedPage;
+		const { diag, detach } = attachDiagnostics(page);
+		try {
+			// Ensure English & Light mode baseline
+			await page.getByRole("button", { name: "Light" }).click();
+			await waitForThemeSettled(page, "light");
+
+			// Left Rail displays all 6 surfaces including Inbox (with unread indicator) and Automations
+			const nav = page.getByRole("navigation", { name: "Surfaces" });
+			await expect(nav.getByRole("button", { name: "Executive Chat", exact: true })).toBeVisible();
+			const inboxUnreadButton = nav.getByRole("button", {
+				name: /^Inbox \(Unread items: \d+\)$/,
+			});
+			await expect(inboxUnreadButton).toBeVisible();
+			await expect(nav.getByRole("button", { name: "Workspace Hub", exact: true })).toBeVisible();
+			await expect(nav.getByRole("button", { name: "Knowledge Hub", exact: true })).toBeVisible();
+			await expect(nav.getByRole("button", { name: /^Automations/ })).toBeVisible();
+			await expect(nav.getByRole("button", { name: "Marketplace", exact: true })).toBeVisible();
+
+			// Open Inbox & verify seeded unread briefing
+			await inboxUnreadButton.click();
+			await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
+			const briefingCard = page
+				.getByRole("article")
+				.filter({ hasText: "Morning Executive Briefing (Sample)" });
+			await expect(briefingCard).toBeVisible();
+			await expect(briefingCard.getByText("Unread").first()).toBeVisible();
+
+			// axe-core WCAG AA check on Inbox in Light & Dark modes
+			const inboxLightResults = await new AxeBuilder({ page })
+				.withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+				.analyze();
+			const inboxLightSevere = inboxLightResults.violations.filter(
+				(v) => v.impact === "critical" || v.impact === "serious",
+			);
+			expect(
+				inboxLightSevere,
+				`Inbox Light WCAG severe violations: ${JSON.stringify(inboxLightSevere.map((v) => ({ id: v.id, nodes: v.nodes.length })))}`,
+			).toEqual([]);
+
+			await page.getByRole("button", { name: "Dark" }).click();
+			await waitForThemeSettled(page, "dark");
+			const inboxDarkResults = await new AxeBuilder({ page })
+				.withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+				.analyze();
+			const inboxDarkSevere = inboxDarkResults.violations.filter(
+				(v) => v.impact === "critical" || v.impact === "serious",
+			);
+			expect(
+				inboxDarkSevere,
+				`Inbox Dark WCAG severe violations: ${JSON.stringify(inboxDarkSevere.map((v) => ({ id: v.id, nodes: v.nodes.length })))}`,
+			).toEqual([]);
+
+			await page.getByRole("button", { name: "Light" }).click();
+			await waitForThemeSettled(page, "light");
+
+			// Continue in Chat handoff populates composer draft, then clear
+			await briefingCard.getByRole("button", { name: "Continue in Chat" }).click();
+			await expect(page.getByRole("heading", { name: "Executive Chat" })).toBeVisible();
+			const composer = page.getByRole("textbox").first();
+			await expect(composer).toHaveValue(/Morning Executive Briefing/i);
+			await composer.fill("");
+
+			// Return to Inbox & Mark read -> unread indicator clears
+			await inboxUnreadButton.click();
+			await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
+			await briefingCard.getByRole("button", { name: "Mark read" }).click();
+			await expect(nav.getByRole("button", { name: "Inbox", exact: true })).toBeVisible();
+			await expect(page.getByText("All caught up")).toBeVisible();
+
+			// Open Automations & verify seeded paused automation
+			await nav.getByRole("button", { name: /^Automations/ }).click();
+			await expect(page.getByRole("heading", { name: "Automations", exact: true })).toBeVisible();
+			const seededJobCard = page
+				.getByRole("article")
+				.filter({ hasText: "Daily 09:00 Executive Briefing" });
+			await expect(seededJobCard).toBeVisible();
+			await expect(seededJobCard.getByText("Paused", { exact: true })).toBeVisible();
+
+			// axe-core WCAG AA check on Automations in Light & Dark modes
+			const autoLightResults = await new AxeBuilder({ page })
+				.withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+				.analyze();
+			const autoLightSevere = autoLightResults.violations.filter(
+				(v) => v.impact === "critical" || v.impact === "serious",
+			);
+			expect(
+				autoLightSevere,
+				`Automations Light WCAG severe violations: ${JSON.stringify(autoLightSevere.map((v) => ({ id: v.id, nodes: v.nodes.length })))}`,
+			).toEqual([]);
+
+			await page.getByRole("button", { name: "Dark" }).click();
+			await waitForThemeSettled(page, "dark");
+			const autoDarkResults = await new AxeBuilder({ page })
+				.withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+				.analyze();
+			const autoDarkSevere = autoDarkResults.violations.filter(
+				(v) => v.impact === "critical" || v.impact === "serious",
+			);
+			expect(
+				autoDarkSevere,
+				`Automations Dark WCAG severe violations: ${JSON.stringify(autoDarkSevere.map((v) => ({ id: v.id, nodes: v.nodes.length })))}`,
+			).toEqual([]);
+
+			await page.getByRole("button", { name: "Light" }).click();
+			await waitForThemeSettled(page, "light");
+
+			// Create a new daily automation & verify live "Next 3 runs" preview before submit
+			const jobTitle = `E2E Daily Check ${Date.now()}`;
+			await page.getByRole("button", { name: "New automation" }).click();
+			const editorDialog = page.getByRole("dialog");
+			await expect(editorDialog).toBeVisible();
+			await editorDialog.locator("#auto-title").fill(jobTitle);
+			await editorDialog
+				.locator("#auto-prompt")
+				.fill("Summarize overdue tasks and team workload bottlenecks.");
+			await expect(editorDialog.getByText("Next 3 runs")).toBeVisible();
+			await expect(editorDialog.getByRole("listitem")).toHaveCount(3);
+			await editorDialog.getByRole("button", { name: "Create" }).click();
+			await expect(editorDialog).toBeHidden();
+
+			// Confirm appears, toggle Pause/Resume, then delete via AlertDialog
+			const createdCard = page.getByRole("article").filter({ hasText: jobTitle });
+			await expect(createdCard).toBeVisible();
+			await expect(createdCard.getByText("Active", { exact: true })).toBeVisible();
+
+			await createdCard.getByRole("button", { name: "Pause" }).click();
+			await expect(createdCard.getByText("Paused", { exact: true })).toBeVisible();
+			await createdCard.getByRole("button", { name: "Resume" }).click();
+			await expect(createdCard.getByText("Active", { exact: true })).toBeVisible();
+
+			await createdCard.getByRole("button", { name: `Delete ${jobTitle}` }).click();
+			const deleteDialog = page.getByRole("alertdialog");
+			await expect(deleteDialog).toBeVisible();
+			await deleteDialog.getByRole("button", { name: "Delete automation" }).click();
+			await expect(deleteDialog).toBeHidden();
+			await expect(createdCard).toHaveCount(0);
+
+			// Verify TR/EN zero-reload switching updates Automations & Inbox headings cleanly
+			await page.evaluate(() => {
+				(globalThis as unknown as Record<string, boolean>).__e2eAlive = true;
+			});
+
+			const localeFieldset = page.getByRole("group", { name: "Language" });
+			await localeFieldset.getByRole("button", { name: "TR" }).click();
+			await expect(page.getByRole("heading", { name: "Otomasyonlar", exact: true })).toBeVisible();
+
+			await page
+				.getByRole("navigation", { name: "Alanlar" })
+				.getByRole("button", { name: "Gelen Kutusu", exact: true })
+				.click();
+			await expect(page.getByRole("heading", { name: "Gelen Kutusu", exact: true })).toBeVisible();
+
+			const alive = await page.evaluate(
+				() => (globalThis as unknown as Record<string, boolean>).__e2eAlive,
+			);
+			expect(alive).toBe(true);
+
+			// Restore English & Light mode
+			const trLocaleFieldset = page.getByRole("group", { name: "Dil" });
+			await trLocaleFieldset.getByRole("button", { name: "EN" }).click();
+			await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
+			await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+
+			assertCleanDiagnostics(diag);
+		} finally {
+			detach();
 		}
 	});
 });
