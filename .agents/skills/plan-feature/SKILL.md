@@ -14,7 +14,7 @@ Follow the two-stage planning protocol so no non-trivial work proceeds on guessw
 2. **Chat Summary Plan (For User Approval):**
    - Apply **Design & Research Discipline** (`AGENTS.md` §3): preserve every verified constraint, API/quota limit, and real risk verbatim (never shortcut reading specs or verification for brevity); default to the smallest complete unified design and enforce true invariants at system boundaries without product-breaking defensive friction.
    - Present a concise, plain-language summary covering: Diagnosis, Recommended Design + **WHY**, Explicit Non-Goals, File Scope, and Concrete Options (only when genuine trade-offs remain).
-   - Close with a brief **Ruled Out** summary listing rejected options, heavier alternatives, or deferred cases (1-line reason + concrete re-evaluation trigger).
+   - Close with a brief **Ruled Out** summary listing rejected options, heavier alternatives, or deferred cases (1-line reason + concrete re-evaluation trigger; for an option already explained above, only its trigger).
    - Wait for explicit user approval before writing production code or executing large edits.
 3. **Zero-History Plan File (For Execution):**
    - Write a self-contained plan to `docs/plans/active/<slug>.md` with:
