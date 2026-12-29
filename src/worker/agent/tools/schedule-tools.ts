@@ -1,10 +1,11 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
 import type { Locale } from "../../../shared/constants";
+import { resolveToolScheduleSpec } from "../../../shared/scheduling";
 import {
 	LocaleSchema,
 	ScheduleAccessModeSchema,
-	ScheduleSpecSchema,
+	ToolScheduleSpecSchema,
 	UpdateScheduleInputSchema,
 } from "../../../shared/schemas";
 import type { ReplyLanguageMode } from "../../../shared/types";
@@ -33,7 +34,7 @@ const SchedulePatchToolSchema = z.object({
 	title: z.string().trim().min(1).max(120).optional(),
 	prompt: z.string().trim().min(1).max(4000).optional(),
 	accessMode: ScheduleAccessModeSchema.optional(),
-	schedule: ScheduleSpecSchema.optional(),
+	schedule: ToolScheduleSpecSchema.optional(),
 	timezone: z.string().trim().min(1).max(64).optional(),
 	locale: LocaleSchema.optional(),
 	status: z.enum(["active", "paused"]).optional(),
@@ -90,23 +91,34 @@ export function createScheduleTools(env: AppEnv, opts: ScheduleToolsOptions): To
 
 		schedule_create: tool({
 			description:
-				"Create a new scheduled automation (one-shot, interval, daily, weekly, monthly, or 5-field cron) using structured schedule fields derived from <turn_context>. Requires user approval via UI preview card.",
+				"Create a new scheduled automation with schedule.kind in 'once' | 'interval' | 'daily' | 'weekly' | 'monthly' | 'cron'. For 'once', prefer delayMinutes (relative requests like 'in 20 minutes') or localDateTime (absolute local YYYY-MM-DDTHH:mm with NO offset/Z). Default accessMode to 'read_only' for briefings/summaries/monitoring/alerts; use 'read_write' only when creating or modifying records. Keep titles aligned with the actual interval (min 15 min) and report the exact returned humanSchedule after approval. Requires user approval via UI preview card.",
 			inputSchema: z.object({
 				title: z.string().trim().min(1).max(120),
 				prompt: z.string().trim().min(1).max(4000),
 				accessMode: ScheduleAccessModeSchema,
-				schedule: ScheduleSpecSchema,
+				schedule: ToolScheduleSpecSchema,
 				timezone: z.string().trim().min(1).max(64).optional(),
 				locale: LocaleSchema.optional(),
 			}),
 			execute: async ({ title, prompt, accessMode, schedule, timezone, locale }) => {
 				try {
+					const effectiveTz = timezone || opts.defaultTimeZone;
+					const canonicalSchedule = resolveToolScheduleSpec(schedule, effectiveTz, new Date());
+					if (!canonicalSchedule) {
+						return {
+							ok: false,
+							error: "INVALID_SCHEDULE",
+							message:
+								"Invalid schedule specification or calendar date for the selected time zone.",
+							languageAnchor: anchor(),
+						};
+					}
 					const job = await createScheduledJob(env.DB, opts.workspaceId, {
 						title,
 						prompt,
 						accessMode,
-						schedule,
-						timezone: timezone || opts.defaultTimeZone,
+						schedule: canonicalSchedule,
+						timezone: effectiveTz,
 						locale: locale ?? opts.locale,
 					});
 					await notifyWorkspaceHub(env, opts.workspaceId);
@@ -163,7 +175,33 @@ export function createScheduleTools(env: AppEnv, opts: ScheduleToolsOptions): To
 							return { ok: true, action, job, languageAnchor: anchor() };
 						}
 						case "update": {
-							const parsedPatch = UpdateScheduleInputSchema.safeParse(patch ?? {});
+							let normalizedPatch: Record<string, unknown> = patch ? { ...patch } : {};
+							if (patch?.schedule !== undefined) {
+								let effectiveTz = patch.timezone;
+								if (!effectiveTz) {
+									const existing = await getScheduledJobById(env.DB, opts.workspaceId, jobId);
+									if (!existing) {
+										return { ok: false, error: "not_found", jobId, languageAnchor: anchor() };
+									}
+									effectiveTz = existing.timezone;
+								}
+								const canonicalSchedule = resolveToolScheduleSpec(
+									patch.schedule,
+									effectiveTz,
+									new Date(),
+								);
+								if (!canonicalSchedule) {
+									return {
+										ok: false,
+										error: "INVALID_SCHEDULE",
+										message:
+											"Invalid schedule specification or calendar date for the selected time zone.",
+										languageAnchor: anchor(),
+									};
+								}
+								normalizedPatch = { ...normalizedPatch, schedule: canonicalSchedule };
+							}
+							const parsedPatch = UpdateScheduleInputSchema.safeParse(normalizedPatch);
 							if (!parsedPatch.success) {
 								return {
 									ok: false,

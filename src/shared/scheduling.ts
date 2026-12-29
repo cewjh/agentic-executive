@@ -1,5 +1,5 @@
 import type { Locale } from "./constants";
-import type { ScheduleSpec } from "./types";
+import type { ScheduleSpec, ToolScheduleSpec } from "./types";
 
 const MS_PER_SECOND = 1000;
 const MS_PER_MINUTE = 60 * MS_PER_SECOND;
@@ -167,6 +167,81 @@ function resolveZonedWallTime(
 		}
 	}
 	return high;
+}
+
+/**
+ * Converts a naive local wall-clock datetime (`YYYY-MM-DDTHH:mm` or `YYYY-MM-DDTHH:mm:ss`)
+ * in the given IANA timezone to a canonical UTC ISO-8601 string.
+ * Rejects invalid timezones and nonexistent calendar dates (e.g. `2026-02-30T14:30`).
+ */
+export function resolveZonedLocalDateTimeToIso(
+	localDateTime: string,
+	timeZone: string,
+): string | null {
+	if (!isValidIanaTimeZone(timeZone)) return null;
+	const match = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(
+		localDateTime,
+	);
+	if (!match) return null;
+
+	const year = Number(match[1]);
+	const month = Number(match[2]);
+	const day = Number(match[3]);
+	const hour = Number(match[4]);
+	const minute = Number(match[5]);
+	const second = match[6] !== undefined ? Number(match[6]) : 0;
+
+	if (month < 1 || month > 12) return null;
+	if (day < 1 || day > daysInMonth(year, month)) return null;
+
+	const ms =
+		resolveZonedWallTime(year, month, day, hour, minute, timeZone) + second * MS_PER_SECOND;
+	return new Date(ms).toISOString();
+}
+
+/**
+ * Normalizes a tool-facing schedule specification into a canonical `ScheduleSpec`.
+ * For `kind: "once"`, resolves with priority `delayMinutes` > `localDateTime` > `runAtIso`.
+ */
+export function resolveToolScheduleSpec(
+	spec: ToolScheduleSpec,
+	timeZone: string,
+	now: Date = new Date(),
+): ScheduleSpec | null {
+	if (spec.kind !== "once") {
+		return spec;
+	}
+
+	let runAtIso: string | null = null;
+	if (spec.delayMinutes !== undefined) {
+		const nowMs = now.getTime();
+		if (
+			Number.isNaN(nowMs) ||
+			!Number.isFinite(spec.delayMinutes) ||
+			!Number.isInteger(spec.delayMinutes) ||
+			spec.delayMinutes < 1
+		) {
+			return null;
+		}
+		runAtIso = new Date(nowMs + spec.delayMinutes * MS_PER_MINUTE).toISOString();
+	} else if (spec.localDateTime !== undefined) {
+		runAtIso = resolveZonedLocalDateTimeToIso(spec.localDateTime, timeZone);
+	} else if (spec.runAtIso !== undefined) {
+		const parsedMs = Date.parse(spec.runAtIso);
+		if (Number.isNaN(parsedMs)) return null;
+		runAtIso = new Date(parsedMs).toISOString();
+	}
+
+	if (runAtIso === null) return null;
+
+	const normalized: ScheduleSpec = { kind: "once", runAtIso };
+	if (spec.endsAtIso !== undefined) {
+		normalized.endsAtIso = spec.endsAtIso;
+	}
+	if (spec.maxRuns !== undefined) {
+		normalized.maxRuns = spec.maxRuns;
+	}
+	return normalized;
 }
 
 export interface ParsedCronExpression {

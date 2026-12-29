@@ -359,6 +359,15 @@ export type ScheduleSpec =
 	| ({ kind: "monthly"; dayOfMonth: number | "last"; localTime: string } & ScheduleBounds)
 	| ({ kind: "cron"; expression: string } & ScheduleBounds);
 
+export type ToolOnceScheduleSpec = {
+	kind: "once";
+	delayMinutes?: number;
+	localDateTime?: string;
+	runAtIso?: string;
+} & ScheduleBounds;
+
+export type ToolScheduleSpec = ToolOnceScheduleSpec | Exclude<ScheduleSpec, { kind: "once" }>;
+
 export interface CreateScheduleInput {
 	title: string;
 	prompt: string;

@@ -135,6 +135,10 @@ describe("Bilingual prompts & post-RAG reply-language anchor", () => {
 		});
 		expect(prompt).toContain("schedule_create");
 		expect(prompt).toContain("schedule_manage");
+		expect(prompt).toContain("delayMinutes");
+		expect(prompt).toContain("localDateTime");
+		expect(prompt).toContain("read_only");
+		expect(prompt).toContain("humanSchedule");
 		expect(prompt).toContain("never do mental calendar math");
 		expect(prompt).not.toContain("nowLocalIso:");
 

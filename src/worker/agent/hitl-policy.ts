@@ -3,8 +3,9 @@ import {
 	computeUpcomingRuns,
 	describeScheduleHuman,
 	isValidIanaTimeZone,
+	resolveToolScheduleSpec,
 } from "../../shared/scheduling";
-import { ScheduleSpecSchema } from "../../shared/schemas";
+import { ToolScheduleSpecSchema } from "../../shared/schemas";
 import type {
 	BulkRemoveUsersPreview,
 	HitlApprovalPayload,
@@ -360,15 +361,16 @@ export async function evaluateToolHitlPolicy(
 			const timezone = rawTz ? (hasExplicitInvalidTz ? "UTC" : rawTz) : defaultTz;
 			const locale: Locale =
 				input.locale === "tr" || input.locale === "en" ? input.locale : (deps?.locale ?? "en");
-			const parsedSpec = ScheduleSpecSchema.safeParse(input.schedule);
+			const now = new Date();
+			const parsedSpec = ToolScheduleSpecSchema.safeParse(input.schedule);
+			const resolvedSpec =
+				parsedSpec.success && !hasExplicitInvalidTz
+					? resolveToolScheduleSpec(parsedSpec.data, timezone, now)
+					: null;
 			const humanSchedule =
-				parsedSpec.success && !hasExplicitInvalidTz
-					? describeScheduleHuman(parsedSpec.data, timezone, locale)
-					: "";
+				resolvedSpec !== null ? describeScheduleHuman(resolvedSpec, timezone, locale) : "";
 			const upcomingRuns =
-				parsedSpec.success && !hasExplicitInvalidTz
-					? computeUpcomingRuns(parsedSpec.data, timezone, new Date(), 3, 0)
-					: [];
+				resolvedSpec !== null ? computeUpcomingRuns(resolvedSpec, timezone, now, 3, 0) : [];
 
 			return {
 				tier: 2,
@@ -381,7 +383,7 @@ export async function evaluateToolHitlPolicy(
 						title,
 						prompt,
 						accessMode,
-						schedule: parsedSpec.success ? parsedSpec.data : input.schedule,
+						schedule: resolvedSpec ?? (parsedSpec.success ? parsedSpec.data : input.schedule),
 						timezone,
 						humanSchedule,
 						upcomingRuns,
@@ -438,24 +440,36 @@ export async function evaluateToolHitlPolicy(
 
 			let humanSchedule = currentJob?.humanSchedule ?? "";
 			let upcomingRuns = currentJob?.upcomingRuns ?? [];
+			let resolvedUpdateSchedule: ReturnType<typeof resolveToolScheduleSpec> = null;
 			if (action === "update") {
 				const candidateSpec = patch.schedule !== undefined ? patch.schedule : currentJob?.schedule;
-				const parsedSpec = ScheduleSpecSchema.safeParse(candidateSpec);
+				const parsedSpec = ToolScheduleSpecSchema.safeParse(candidateSpec);
+				const now = new Date();
 				if (hasExplicitInvalidPatchTz) {
 					humanSchedule = "";
 					upcomingRuns = [];
 				} else if (parsedSpec.success) {
-					humanSchedule = describeScheduleHuman(parsedSpec.data, effectiveTz, effectiveLocale);
-					upcomingRuns =
-						patch.status === "paused"
-							? []
-							: computeUpcomingRuns(
-									parsedSpec.data,
-									effectiveTz,
-									new Date(),
-									3,
-									parsedSpec.data.kind === "once" ? 0 : (currentJob?.runCount ?? 0),
-								);
+					resolvedUpdateSchedule = resolveToolScheduleSpec(parsedSpec.data, effectiveTz, now);
+					if (resolvedUpdateSchedule !== null) {
+						humanSchedule = describeScheduleHuman(
+							resolvedUpdateSchedule,
+							effectiveTz,
+							effectiveLocale,
+						);
+						upcomingRuns =
+							patch.status === "paused"
+								? []
+								: computeUpcomingRuns(
+										resolvedUpdateSchedule,
+										effectiveTz,
+										now,
+										3,
+										resolvedUpdateSchedule.kind === "once" ? 0 : (currentJob?.runCount ?? 0),
+									);
+					} else {
+						humanSchedule = "";
+						upcomingRuns = [];
+					}
 				} else if (patch.schedule !== undefined) {
 					humanSchedule = "";
 					upcomingRuns = [];
@@ -464,6 +478,13 @@ export async function evaluateToolHitlPolicy(
 					upcomingRuns = [];
 				}
 			}
+
+			const normalizedPreviewPatch =
+				action === "update"
+					? resolvedUpdateSchedule !== null && patch.schedule !== undefined
+						? { ...patch, schedule: resolvedUpdateSchedule }
+						: patch
+					: undefined;
 
 			const title =
 				action === "update" && typeof patch.title === "string"
@@ -504,7 +525,10 @@ export async function evaluateToolHitlPolicy(
 									currentStatus: currentJob.status,
 								}
 							: {}),
-						...(action === "update" ? { patch } : {}),
+						...(action === "update" && resolvedUpdateSchedule !== null
+							? { schedule: resolvedUpdateSchedule }
+							: {}),
+						...(action === "update" ? { patch: normalizedPreviewPatch } : {}),
 					},
 				},
 			};

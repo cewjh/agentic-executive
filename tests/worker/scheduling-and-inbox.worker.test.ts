@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { MockLanguageModelV4 } from "ai/test";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import schemaSql from "../../migrations/0001_initial_schema.sql?raw";
 import migration0002Sql from "../../migrations/0002_kb_document_summary.sql?raw";
 import migration0003Sql from "../../migrations/0003_task_key_counter.sql?raw";
@@ -13,6 +13,7 @@ import {
 	SCHEDULE_CIRCUIT_BREAKER_FAILURES,
 } from "../../src/shared/constants";
 import type { InboxItem, JobRun, ScheduledJob } from "../../src/shared/types";
+import { createScheduleTools } from "../../src/worker/agent/tools/schedule-tools";
 import { getUtcDayString } from "../../src/worker/db/queries";
 import type { AppEnv } from "../../src/worker/env";
 import worker from "../../src/worker/index";
@@ -878,6 +879,119 @@ describe("Scheduled Automations & Executive Inbox (Worker D1 Integration)", () =
 				severity: "danger",
 				meta_code: "inbox_alert_auto_paused",
 			});
+		});
+	});
+
+	describe("5. createScheduleTools normalization (delayMinutes & localDateTime)", () => {
+		it("normalizes delayMinutes and localDateTime to canonical UTC in D1 and returns Europe/Istanbul humanSchedule", async () => {
+			vi.useFakeTimers();
+			try {
+				vi.setSystemTime(new Date("2026-12-29T11:34:00.000Z"));
+				const ws = await bootstrapSession();
+				const tools = createScheduleTools(TEST_ENV, {
+					workspaceId: ws.workspaceId,
+					locale: "tr",
+					defaultTimeZone: "Europe/Istanbul",
+				});
+
+				const createDelay = (await tools.schedule_create?.execute?.(
+					{
+						title: "20m Follow-up",
+						prompt: "Check overdue tasks.",
+						accessMode: "read_only",
+						schedule: { kind: "once", delayMinutes: 20 },
+					},
+					{ toolCallId: "tc-1", messages: [], context: undefined },
+				)) as {
+					ok: boolean;
+					job: ScheduledJob;
+					humanSchedule: string;
+				};
+				expect(createDelay.ok).toBe(true);
+				expect(createDelay.job.schedule).toEqual({
+					kind: "once",
+					runAtIso: "2026-12-29T11:54:00.000Z",
+				});
+				expect(createDelay.humanSchedule).toContain("14:54");
+				expect(createDelay.humanSchedule).toContain("(Europe/Istanbul)");
+				expect(createDelay.humanSchedule).not.toContain("17:54");
+
+				const rowDelay = await env.DB.prepare(
+					"SELECT schedule_spec_json, next_run_at, timezone FROM scheduled_jobs WHERE id = ? AND workspace_id = ?",
+				)
+					.bind(createDelay.job.id, ws.workspaceId)
+					.first<{ schedule_spec_json: string; next_run_at: string; timezone: string }>();
+				expect(JSON.parse(rowDelay?.schedule_spec_json ?? "{}")).toEqual({
+					kind: "once",
+					runAtIso: "2026-12-29T11:54:00.000Z",
+				});
+				expect(rowDelay?.next_run_at).toBe("2026-12-29T11:54:00.000Z");
+				expect(rowDelay?.timezone).toBe("Europe/Istanbul");
+
+				// Update using localDateTime (relying on existing job timezone Europe/Istanbul)
+				const updateLocal = (await tools.schedule_manage?.execute?.(
+					{
+						action: "update",
+						jobId: createDelay.job.id,
+						patch: {
+							schedule: { kind: "once", localDateTime: "2026-12-30T14:54" },
+						},
+					},
+					{ toolCallId: "tc-2", messages: [], context: undefined },
+				)) as {
+					ok: boolean;
+					job: ScheduledJob;
+					humanSchedule: string;
+				};
+				expect(updateLocal.ok).toBe(true);
+				expect(updateLocal.job.schedule).toEqual({
+					kind: "once",
+					runAtIso: "2026-12-30T11:54:00.000Z",
+				});
+				expect(updateLocal.humanSchedule).toContain("14:54");
+				expect(updateLocal.humanSchedule).toContain("(Europe/Istanbul)");
+				expect(updateLocal.humanSchedule).not.toContain("17:54");
+
+				const rowUpdated = await env.DB.prepare(
+					"SELECT schedule_spec_json, next_run_at FROM scheduled_jobs WHERE id = ? AND workspace_id = ?",
+				)
+					.bind(createDelay.job.id, ws.workspaceId)
+					.first<{ schedule_spec_json: string; next_run_at: string }>();
+				expect(JSON.parse(rowUpdated?.schedule_spec_json ?? "{}")).toEqual({
+					kind: "once",
+					runAtIso: "2026-12-30T11:54:00.000Z",
+				});
+				expect(rowUpdated?.next_run_at).toBe("2026-12-30T11:54:00.000Z");
+
+				// Invalid calendar date returns INVALID_SCHEDULE cleanly
+				const badDate = (await tools.schedule_create?.execute?.(
+					{
+						title: "Invalid Feb 30",
+						prompt: "Ping.",
+						accessMode: "read_only",
+						schedule: { kind: "once", localDateTime: "2026-02-30T14:30" },
+					},
+					{ toolCallId: "tc-3", messages: [], context: undefined },
+				)) as { ok: boolean; error: string };
+				expect(badDate.ok).toBe(false);
+				expect(badDate.error).toBe("INVALID_SCHEDULE");
+
+				// Update on missing job returns not_found
+				const missingUpdate = (await tools.schedule_manage?.execute?.(
+					{
+						action: "update",
+						jobId: "nonexistent-job-id",
+						patch: {
+							schedule: { kind: "once", localDateTime: "2026-12-30T14:54" },
+						},
+					},
+					{ toolCallId: "tc-4", messages: [], context: undefined },
+				)) as { ok: boolean; error: string };
+				expect(missingUpdate.ok).toBe(false);
+				expect(missingUpdate.error).toBe("not_found");
+			} finally {
+				vi.useRealTimers();
+			}
 		});
 	});
 });

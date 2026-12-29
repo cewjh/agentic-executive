@@ -6,11 +6,14 @@ import {
 	formatZonedTurnContext,
 	isValidIanaTimeZone,
 	parseCronExpression,
+	resolveToolScheduleSpec,
+	resolveZonedLocalDateTimeToIso,
 } from "./scheduling";
 import {
 	ChatBodyOptionsSchema,
 	CreateScheduleInputSchema,
 	ScheduleSpecSchema,
+	ToolScheduleSpecSchema,
 	UpdateScheduleInputSchema,
 } from "./schemas";
 
@@ -477,5 +480,129 @@ describe("scheduling Zod schemas", () => {
 		expect(UpdateScheduleInputSchema.safeParse({}).success).toBe(false);
 		expect(UpdateScheduleInputSchema.safeParse({ status: "paused" }).success).toBe(true);
 		expect(ChatBodyOptionsSchema.safeParse({ timeZone: "Europe/Istanbul" }).success).toBe(true);
+	});
+
+	it("validates ToolScheduleSpecSchema once variants (delayMinutes, localDateTime, runAtIso)", () => {
+		expect(ToolScheduleSpecSchema.safeParse({ kind: "once" }).success).toBe(false);
+		expect(ToolScheduleSpecSchema.safeParse({ kind: "once", delayMinutes: 20 }).success).toBe(true);
+		expect(ToolScheduleSpecSchema.safeParse({ kind: "once", delayMinutes: 0 }).success).toBe(false);
+		expect(
+			ToolScheduleSpecSchema.safeParse({ kind: "once", localDateTime: "2026-12-29T14:54" }).success,
+		).toBe(true);
+		expect(
+			ToolScheduleSpecSchema.safeParse({ kind: "once", localDateTime: "2026-12-29T14:54:30" })
+				.success,
+		).toBe(true);
+		expect(
+			ToolScheduleSpecSchema.safeParse({ kind: "once", localDateTime: "2026-12-29T14:54Z" })
+				.success,
+		).toBe(false);
+		expect(
+			ToolScheduleSpecSchema.safeParse({ kind: "once", runAtIso: "2026-12-29T14:54:00+03:00" })
+				.success,
+		).toBe(true);
+		expect(ToolScheduleSpecSchema.safeParse({ kind: "interval", everyMinutes: 14 }).success).toBe(
+			false,
+		);
+		expect(ToolScheduleSpecSchema.safeParse({ kind: "interval", everyMinutes: 15 }).success).toBe(
+			true,
+		);
+	});
+});
+
+describe("resolveZonedLocalDateTimeToIso & resolveToolScheduleSpec", () => {
+	it("converts local wall-clock datetimes to canonical UTC ISO with seconds, DST, and calendar checks", () => {
+		expect(resolveZonedLocalDateTimeToIso("2026-12-29T14:54", "Europe/Istanbul")).toBe(
+			"2026-12-29T11:54:00.000Z",
+		);
+		expect(resolveZonedLocalDateTimeToIso("2026-12-29T14:54:45", "Europe/Istanbul")).toBe(
+			"2026-12-29T11:54:45.000Z",
+		);
+		// DST spring-forward gap: 2026-03-08 02:30 in America/New_York shifts forward to 03:00 EDT (07:00Z)
+		expect(resolveZonedLocalDateTimeToIso("2026-03-08T02:30", "America/New_York")).toBe(
+			"2026-03-08T07:00:00.000Z",
+		);
+		// DST fall-back repeat: 2026-11-01 01:30 in America/New_York picks earlier occurrence (01:30 EDT = 05:30Z)
+		expect(resolveZonedLocalDateTimeToIso("2026-11-01T01:30", "America/New_York")).toBe(
+			"2026-11-01T05:30:00.000Z",
+		);
+		// Invalid calendar dates and invalid timezones return null
+		expect(resolveZonedLocalDateTimeToIso("2026-02-30T14:30", "Europe/Istanbul")).toBeNull();
+		expect(resolveZonedLocalDateTimeToIso("2026-02-29T09:00", "UTC")).toBeNull();
+		expect(resolveZonedLocalDateTimeToIso("2028-02-29T09:00", "UTC")).toBe(
+			"2028-02-29T09:00:00.000Z",
+		);
+		expect(resolveZonedLocalDateTimeToIso("2026-12-29T14:54", "Invalid/Zone")).toBeNull();
+		expect(resolveZonedLocalDateTimeToIso("2026-12-29T14:54Z", "Europe/Istanbul")).toBeNull();
+	});
+
+	it("normalizes tool specs with priority delayMinutes > localDateTime > runAtIso and preserves bounds", () => {
+		const now = new Date("2026-12-29T11:34:00.000Z");
+
+		expect(
+			resolveToolScheduleSpec(
+				{ kind: "once", delayMinutes: 20, endsAtIso: "2027-01-01T00:00:00Z", maxRuns: 1 },
+				"Europe/Istanbul",
+				now,
+			),
+		).toEqual({
+			kind: "once",
+			runAtIso: "2026-12-29T11:54:00.000Z",
+			endsAtIso: "2027-01-01T00:00:00Z",
+			maxRuns: 1,
+		});
+
+		// Priority: delayMinutes wins over localDateTime and runAtIso
+		expect(
+			resolveToolScheduleSpec(
+				{
+					kind: "once",
+					delayMinutes: 20,
+					localDateTime: "2026-12-30T10:00",
+					runAtIso: "2026-12-31T10:00:00Z",
+				},
+				"Europe/Istanbul",
+				now,
+			),
+		).toEqual({ kind: "once", runAtIso: "2026-12-29T11:54:00.000Z" });
+
+		// Priority: localDateTime wins over runAtIso
+		expect(
+			resolveToolScheduleSpec(
+				{
+					kind: "once",
+					localDateTime: "2026-12-29T14:54",
+					runAtIso: "2026-12-31T10:00:00Z",
+				},
+				"Europe/Istanbul",
+				now,
+			),
+		).toEqual({ kind: "once", runAtIso: "2026-12-29T11:54:00.000Z" });
+
+		// Fallback: runAtIso with numeric offset
+		expect(
+			resolveToolScheduleSpec(
+				{ kind: "once", runAtIso: "2026-12-29T14:54:00+03:00" },
+				"Europe/Istanbul",
+				now,
+			),
+		).toEqual({ kind: "once", runAtIso: "2026-12-29T11:54:00.000Z" });
+
+		// Invalid cases return null
+		expect(resolveToolScheduleSpec({ kind: "once" }, "Europe/Istanbul", now)).toBeNull();
+		expect(
+			resolveToolScheduleSpec({ kind: "once", delayMinutes: 0 }, "Europe/Istanbul", now),
+		).toBeNull();
+		expect(
+			resolveToolScheduleSpec(
+				{ kind: "once", localDateTime: "2026-02-30T14:30" },
+				"Europe/Istanbul",
+				now,
+			),
+		).toBeNull();
+
+		// Recurring passthrough
+		const dailySpec = { kind: "daily" as const, localTime: "09:00" };
+		expect(resolveToolScheduleSpec(dailySpec, "Europe/Istanbul", now)).toEqual(dailySpec);
 	});
 });

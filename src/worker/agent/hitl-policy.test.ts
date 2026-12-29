@@ -398,4 +398,160 @@ describe("Deterministic 4-tier HITL policy", () => {
 		const pausedPreview = pausedUpdate.reason?.preview as { upcomingRuns: string[] };
 		expect(pausedPreview.upcomingRuns).toEqual([]);
 	});
+
+	it("normalizes delayMinutes and localDateTime tool specs to canonical UTC in schedule_create and schedule_manage(update) previews", async () => {
+		vi.useFakeTimers();
+		try {
+			vi.setSystemTime(new Date("2026-12-29T11:34:00.000Z"));
+
+			const mockRow = {
+				id: "sched-once",
+				workspace_id: "ws-tr",
+				title: "Original Reminder",
+				prompt: "Ping me.",
+				access_mode: "read_only",
+				schedule_spec_json: JSON.stringify({ kind: "daily", localTime: "09:00" }),
+				timezone: "Europe/Istanbul",
+				locale: "en",
+				status: "active",
+				next_run_at: "2026-12-30T06:00:00.000Z",
+				last_run_at: null,
+				run_count: 0,
+				consecutive_failures: 0,
+				last_error_code: null,
+				created_at: "2026-12-20T08:00:00.000Z",
+				updated_at: "2026-12-20T08:00:00.000Z",
+			};
+			const fakeDb = {
+				prepare: () => ({
+					bind: () => ({
+						first: async () => mockRow,
+					}),
+				}),
+			} as unknown as D1Database;
+
+			const createDelay = await evaluateToolHitlPolicy(
+				"schedule_create",
+				{
+					title: "In 20 min",
+					prompt: "Summarize tasks.",
+					accessMode: "read_only",
+					schedule: { kind: "once", delayMinutes: 20 },
+				},
+				{ db: fakeDb, workspaceId: "ws-tr", defaultTimeZone: "Europe/Istanbul", locale: "tr" },
+			);
+			const delayPreview = createDelay.reason?.preview as {
+				schedule: { kind: string; runAtIso: string };
+				humanSchedule: string;
+				upcomingRuns: string[];
+			};
+			expect(delayPreview.schedule).toEqual({
+				kind: "once",
+				runAtIso: "2026-12-29T11:54:00.000Z",
+			});
+			expect(delayPreview.humanSchedule).toContain("14:54");
+			expect(delayPreview.humanSchedule).not.toContain("17:54");
+			expect(delayPreview.upcomingRuns).toEqual(["2026-12-29T11:54:00.000Z"]);
+
+			const createLocal = await evaluateToolHitlPolicy(
+				"schedule_create",
+				{
+					title: "At 14:54 TRT",
+					prompt: "Summarize tasks.",
+					accessMode: "read_only",
+					schedule: { kind: "once", localDateTime: "2026-12-29T14:54" },
+				},
+				{ db: fakeDb, workspaceId: "ws-tr", defaultTimeZone: "Europe/Istanbul", locale: "tr" },
+			);
+			const localPreview = createLocal.reason?.preview as {
+				schedule: { kind: string; runAtIso: string };
+				humanSchedule: string;
+				upcomingRuns: string[];
+			};
+			expect(localPreview.schedule).toEqual({
+				kind: "once",
+				runAtIso: "2026-12-29T11:54:00.000Z",
+			});
+			expect(localPreview.humanSchedule).toContain("14:54");
+			expect(localPreview.humanSchedule).not.toContain("17:54");
+			expect(localPreview.upcomingRuns).toEqual(["2026-12-29T11:54:00.000Z"]);
+
+			const updateLocal = await evaluateToolHitlPolicy(
+				"schedule_manage",
+				{
+					action: "update",
+					jobId: "sched-once",
+					patch: {
+						locale: "tr",
+						schedule: { kind: "once", localDateTime: "2026-12-29T14:54" },
+					},
+				},
+				{ db: fakeDb, workspaceId: "ws-tr", defaultTimeZone: "Europe/Istanbul", locale: "tr" },
+			);
+			const updatePreview = updateLocal.reason?.preview as {
+				schedule: { kind: string; runAtIso: string };
+				humanSchedule: string;
+				upcomingRuns: string[];
+			};
+			expect(updatePreview.schedule).toEqual({
+				kind: "once",
+				runAtIso: "2026-12-29T11:54:00.000Z",
+			});
+			expect(updatePreview.humanSchedule).toContain("14:54");
+			expect(updatePreview.humanSchedule).not.toContain("17:54");
+			expect(updatePreview.upcomingRuns).toEqual(["2026-12-29T11:54:00.000Z"]);
+
+			// Verify English 12-hour format also resolves to 2:54 PM TRT (not 5:54 PM)
+			const createLocalEn = await evaluateToolHitlPolicy(
+				"schedule_create",
+				{
+					title: "At 14:54 TRT EN",
+					prompt: "Summarize tasks.",
+					accessMode: "read_only",
+					schedule: { kind: "once", localDateTime: "2026-12-29T14:54" },
+				},
+				{ db: fakeDb, workspaceId: "ws-tr", defaultTimeZone: "Europe/Istanbul", locale: "en" },
+			);
+			const localPreviewEn = createLocalEn.reason?.preview as { humanSchedule: string };
+			expect(localPreviewEn.humanSchedule).toContain("2:54 PM");
+			expect(localPreviewEn.humanSchedule).not.toContain("5:54 PM");
+
+			const invalidDateCreate = await evaluateToolHitlPolicy(
+				"schedule_create",
+				{
+					title: "Impossible Date",
+					prompt: "Ping.",
+					accessMode: "read_only",
+					schedule: { kind: "once", localDateTime: "2026-02-30T14:30" },
+				},
+				{ db: fakeDb, workspaceId: "ws-tr", defaultTimeZone: "Europe/Istanbul", locale: "en" },
+			);
+			const invalidCreatePreview = invalidDateCreate.reason?.preview as {
+				humanSchedule: string;
+				upcomingRuns: string[];
+			};
+			expect(invalidCreatePreview.humanSchedule).toBe("");
+			expect(invalidCreatePreview.upcomingRuns).toEqual([]);
+
+			const invalidDateUpdate = await evaluateToolHitlPolicy(
+				"schedule_manage",
+				{
+					action: "update",
+					jobId: "sched-once",
+					patch: {
+						schedule: { kind: "once", localDateTime: "2026-02-30T14:30" },
+					},
+				},
+				{ db: fakeDb, workspaceId: "ws-tr", defaultTimeZone: "Europe/Istanbul", locale: "en" },
+			);
+			const invalidUpdatePreview = invalidDateUpdate.reason?.preview as {
+				humanSchedule: string;
+				upcomingRuns: string[];
+			};
+			expect(invalidUpdatePreview.humanSchedule).toBe("");
+			expect(invalidUpdatePreview.upcomingRuns).toEqual([]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

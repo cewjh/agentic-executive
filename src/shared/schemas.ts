@@ -317,7 +317,11 @@ export const ChatBodyOptionsSchema = z.object({
 		.optional(),
 });
 
-export const ScheduleAccessModeSchema = z.enum(["read_only", "read_write"]);
+export const ScheduleAccessModeSchema = z
+	.enum(["read_only", "read_write"])
+	.describe(
+		"Use 'read_only' for briefings, summaries, monitoring, or alerts; use 'read_write' ONLY when the automation must create or modify workspace tasks, members, or memories.",
+	);
 export const ScheduleStatusSchema = z.enum(["active", "paused", "completed", "auto_paused"]);
 export const ScheduleTriggerTypeSchema = z.enum(["scheduled", "manual", "dry_run"]);
 export const JobRunStatusSchema = z.enum(["running", "completed", "skipped", "failed"]);
@@ -326,6 +330,9 @@ export const InboxItemSeveritySchema = z.enum(["info", "warn", "danger"]);
 export const InboxItemStatusSchema = z.enum(["unread", "read", "archived"]);
 
 export const LocalTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+export const LocalDateTimeSchema = z
+	.string()
+	.regex(/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/);
 
 const ScheduleBoundsShape = {
 	endsAtIso: z.iso.datetime({ offset: true }).nullable().optional(),
@@ -370,6 +377,83 @@ export const ScheduleSpecSchema = z.discriminatedUnion("kind", [
 			.refine((expr) => parseCronExpression(expr) !== null, {
 				message: "Invalid 5-field cron expression",
 			}),
+		...ScheduleBoundsShape,
+	}),
+]);
+
+export const ToolScheduleSpecSchema = z.discriminatedUnion("kind", [
+	z
+		.object({
+			kind: z.literal("once").describe("Single one-time run"),
+			delayMinutes: z
+				.number()
+				.int()
+				.min(1)
+				.max(43_200)
+				.optional()
+				.describe(
+					"Preferred for relative requests like 'in 20 minutes'. Server adds this to current time.",
+				),
+			localDateTime: LocalDateTimeSchema.optional().describe(
+				"Preferred for absolute local dates/times like '2026-12-30T14:30' (NO offset, NO Z). Server converts using timezone.",
+			),
+			runAtIso: z.iso
+				.datetime({ offset: true })
+				.optional()
+				.describe(
+					"Fallback only: ISO-8601 datetime WITH the exact numeric offset from <turn_context> (e.g. +03:00). Never replace a local offset with Z.",
+				),
+			...ScheduleBoundsShape,
+		})
+		.refine(
+			(v) =>
+				v.delayMinutes !== undefined || v.localDateTime !== undefined || v.runAtIso !== undefined,
+			{ message: "Provide delayMinutes, localDateTime, or runAtIso for kind 'once'" },
+		),
+	z.object({
+		kind: z.literal("interval"),
+		everyMinutes: z
+			.number()
+			.int()
+			.min(MIN_SCHEDULE_INTERVAL_MINUTES)
+			.max(43_200)
+			.describe("Minimum 15 minutes; keep title consistent with the actual interval."),
+		...ScheduleBoundsShape,
+	}),
+	z.object({
+		kind: z.literal("daily"),
+		localTime: LocalTimeSchema.describe("Local wall-clock time in HH:mm (24h)"),
+		...ScheduleBoundsShape,
+	}),
+	z.object({
+		kind: z.literal("weekly"),
+		daysOfWeek: z
+			.array(z.number().int().min(1).max(7))
+			.min(1)
+			.max(7)
+			.describe("ISO weekday numbers: 1=Mon..7=Sun"),
+		localTime: LocalTimeSchema.describe("Local wall-clock time in HH:mm (24h)"),
+		...ScheduleBoundsShape,
+	}),
+	z.object({
+		kind: z.literal("monthly"),
+		dayOfMonth: z
+			.union([z.number().int().min(1).max(31), z.literal("last")])
+			.describe("Day 1..31 or 'last'"),
+		localTime: LocalTimeSchema.describe("Local wall-clock time in HH:mm (24h)"),
+		...ScheduleBoundsShape,
+	}),
+	z.object({
+		kind: z.literal("cron"),
+		expression: z
+			.string()
+			.trim()
+			.min(9)
+			.max(100)
+			.refine((expr) => parseCronExpression(expr) !== null, {
+				message: "Invalid 5-field cron expression",
+			})
+			.describe("Standard 5-field cron expression in the automation timezone"),
 		...ScheduleBoundsShape,
 	}),
 ]);
