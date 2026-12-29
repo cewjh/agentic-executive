@@ -1,5 +1,5 @@
 import { WarningCircle } from "@phosphor-icons/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	MAX_ACTIVE_SCHEDULES_PER_WORKSPACE,
 	MAX_ATTACHMENTS_PER_TURN,
@@ -231,20 +231,41 @@ export function App() {
 		setKbMemories(nextMemories);
 	}, []);
 
+	const suppressHubRefreshUntilRef = useRef(0);
+
+	const markLocalSchedulingMutation = useCallback(() => {
+		suppressHubRefreshUntilRef.current = Date.now() + 2500;
+	}, []);
+
 	const refreshScheduling = useCallback(async () => {
+		markLocalSchedulingMutation();
 		const [nextSchedules, nextInbox] = await Promise.all([
 			fetchSchedules(),
 			fetchInboxItems({ limit: 50 }),
 		]);
 		setSchedules(nextSchedules);
 		setInboxItems(nextInbox.items);
-	}, []);
+	}, [markLocalSchedulingMutation]);
 
-	const handleHubRevisionChange = useCallback(() => {
-		void Promise.all([refreshScheduling(), refreshWorkspace(), refreshKb()]).catch(() => {
-			// silent background sync refresh
-		});
-	}, [refreshScheduling, refreshWorkspace, refreshKb]);
+	const handleHubRevisionChange = useCallback(
+		(nextState: WorkspaceHubState, prevState: WorkspaceHubState | null) => {
+			if (Date.now() < suppressHubRefreshUntilRef.current) {
+				return;
+			}
+			const hasNewInboxItem =
+				nextState.unreadPassiveCount >
+					(prevState?.unreadPassiveCount ?? nextState.unreadPassiveCount) ||
+				nextState.unreadAlertCount > (prevState?.unreadAlertCount ?? nextState.unreadAlertCount);
+			const refreshes: Array<Promise<unknown>> = [refreshScheduling()];
+			if (hasNewInboxItem) {
+				refreshes.push(refreshWorkspace(), refreshKb());
+			}
+			void Promise.all(refreshes).catch(() => {
+				// silent background sync refresh
+			});
+		},
+		[refreshScheduling, refreshWorkspace, refreshKb],
+	);
 
 	const handleHubStateChange = useCallback((state: WorkspaceHubState, connected: boolean) => {
 		setHubState(state);
@@ -621,9 +642,11 @@ export function App() {
 	};
 
 	const handleCreateSchedule = async (input: CreateScheduleInput) => {
+		markLocalSchedulingMutation();
 		try {
 			const job = await createSchedule(input);
-			await refreshScheduling();
+			markLocalSchedulingMutation();
+			setSchedules((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
 			pushToast({ message: m.auto_created_toast({ title: job.title }), tone: "safe" });
 		} catch (err) {
 			const msg = mapApiErrorMessage(err, m.common_error_generic(), limits);
@@ -633,9 +656,11 @@ export function App() {
 	};
 
 	const handleUpdateSchedule = async (id: string, patch: UpdateScheduleInput) => {
+		markLocalSchedulingMutation();
 		try {
 			const job = await updateSchedule(id, patch);
-			await refreshScheduling();
+			markLocalSchedulingMutation();
+			setSchedules((prev) => prev.map((j) => (j.id === id ? job : j)));
 			pushToast({ message: m.auto_updated_toast({ title: job.title }), tone: "safe" });
 		} catch (err) {
 			const msg = mapApiErrorMessage(err, m.common_error_generic(), limits);
@@ -645,9 +670,11 @@ export function App() {
 	};
 
 	const handleDeleteSchedule = async (job: ScheduledJob) => {
+		markLocalSchedulingMutation();
 		try {
 			await deleteSchedule(job.id);
-			await refreshScheduling();
+			markLocalSchedulingMutation();
+			setSchedules((prev) => prev.filter((j) => j.id !== job.id));
 			pushToast({ message: m.auto_deleted_toast({ title: job.title }), tone: "warn" });
 		} catch (err) {
 			pushToast({
@@ -660,9 +687,11 @@ export function App() {
 	const handleToggleScheduleStatus = async (job: ScheduledJob) => {
 		if (job.status === "completed") return;
 		const nextStatus = job.status === "active" ? "paused" : "active";
+		markLocalSchedulingMutation();
 		try {
 			const updated = await updateSchedule(job.id, { status: nextStatus });
-			await refreshScheduling();
+			markLocalSchedulingMutation();
+			setSchedules((prev) => prev.map((j) => (j.id === job.id ? updated : j)));
 			pushToast({
 				message:
 					updated.status === "active"
@@ -679,6 +708,7 @@ export function App() {
 	};
 
 	const handleRunScheduleNow = async (job: ScheduledJob) => {
+		markLocalSchedulingMutation();
 		try {
 			const result = await runScheduleNow(job.id, false);
 			await Promise.all([refreshScheduling(), refreshWorkspace(), refreshKb(), refreshSession()]);
@@ -721,9 +751,11 @@ export function App() {
 	};
 
 	const handleUpdateInboxStatus = async (id: string, status: InboxItemStatus) => {
+		markLocalSchedulingMutation();
 		try {
-			await updateInboxItemStatus(id, status);
-			await refreshScheduling();
+			const updated = await updateInboxItemStatus(id, status);
+			markLocalSchedulingMutation();
+			setInboxItems((prev) => prev.map((it) => (it.id === id ? updated : it)));
 			if (status === "archived") {
 				pushToast({ message: m.inbox_archived_toast(), tone: "neutral" });
 			}
@@ -736,9 +768,14 @@ export function App() {
 	};
 
 	const handleMarkAllInboxRead = async () => {
+		markLocalSchedulingMutation();
 		try {
 			await markAllInboxRead();
-			await refreshScheduling();
+			markLocalSchedulingMutation();
+			const nowIso = new Date().toISOString();
+			setInboxItems((prev) =>
+				prev.map((it) => (it.status === "unread" ? { ...it, status: "read", readAt: nowIso } : it)),
+			);
 			pushToast({ message: m.inbox_all_read_toast(), tone: "safe" });
 		} catch (err) {
 			pushToast({

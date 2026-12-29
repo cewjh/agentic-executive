@@ -23,11 +23,12 @@ export interface UseWorkspaceHubResult {
  */
 export function useWorkspaceHub(
 	workspaceId: string,
-	onRevisionChange?: (state: WorkspaceHubState) => void,
+	onRevisionChange?: (state: WorkspaceHubState, prevState: WorkspaceHubState | null) => void,
 ): UseWorkspaceHubResult {
 	const [hubState, setHubState] = useState<WorkspaceHubState>(EMPTY_WORKSPACE_HUB_STATE);
 	const [connected, setConnected] = useState(false);
 	const lastSeenRevisionRef = useRef<number | null>(null);
+	const lastSeenStateRef = useRef<WorkspaceHubState | null>(null);
 	const activeWorkspaceRef = useRef(workspaceId);
 	const onRevisionChangeRef = useRef(onRevisionChange);
 	onRevisionChangeRef.current = onRevisionChange;
@@ -36,6 +37,7 @@ export function useWorkspaceHub(
 		if (activeWorkspaceRef.current === workspaceId) return;
 		activeWorkspaceRef.current = workspaceId;
 		lastSeenRevisionRef.current = null;
+		lastSeenStateRef.current = null;
 		setHubState(EMPTY_WORKSPACE_HUB_STATE);
 		setConnected(false);
 	}, [workspaceId]);
@@ -53,14 +55,17 @@ export function useWorkspaceHub(
 			if (!state || typeof state.revision !== "number") return;
 			setHubState(state);
 			const prev = lastSeenRevisionRef.current;
+			const prevState = lastSeenStateRef.current;
 			if (prev === null) {
 				// Store initial sync snapshot without firing a redundant refetch right after bootstrap.
 				lastSeenRevisionRef.current = state.revision;
+				lastSeenStateRef.current = state;
 				return;
 			}
 			if (state.revision > prev) {
 				lastSeenRevisionRef.current = state.revision;
-				onRevisionChangeRef.current?.(state);
+				lastSeenStateRef.current = state;
+				onRevisionChangeRef.current?.(state, prevState);
 			}
 		},
 	});
@@ -71,7 +76,7 @@ export function useWorkspaceHub(
 export interface WorkspaceHubSyncProps {
 	workspaceId: string;
 	onStateChange: (state: WorkspaceHubState, connected: boolean) => void;
-	onRevisionChange: (state: WorkspaceHubState) => void;
+	onRevisionChange: (state: WorkspaceHubState, prevState: WorkspaceHubState | null) => void;
 }
 
 /**
