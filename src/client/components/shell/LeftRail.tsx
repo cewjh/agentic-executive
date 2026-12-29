@@ -2,6 +2,7 @@ import {
 	ArrowCounterClockwise,
 	BookOpen,
 	ChatTeardropText,
+	ClockClockwise,
 	Command,
 	Desktop,
 	Kanban,
@@ -10,6 +11,7 @@ import {
 	SidebarSimple,
 	Storefront,
 	Sun,
+	Tray,
 	X,
 } from "@phosphor-icons/react";
 import { useState } from "react";
@@ -24,6 +26,9 @@ export interface LeftRailProps {
 	enabledPlugins: ReadonlySet<PluginId>;
 	sessionTtlHours?: number;
 	onResetSession?: () => Promise<void>;
+	inboxUnreadPassiveCount?: number;
+	inboxUnreadAlertCount?: number;
+	activeScheduleCount?: number;
 }
 
 interface NavEntry {
@@ -31,16 +36,43 @@ interface NavEntry {
 	label: () => string;
 	icon: typeof ChatTeardropText;
 	pluginId?: PluginId;
+	group: "primary" | "secondary";
 }
 
 const NAV_ENTRIES: readonly NavEntry[] = [
-	{ id: "chat", label: () => m.nav_chat(), icon: ChatTeardropText },
-	{ id: "workspace", label: () => m.nav_workspace(), icon: Kanban, pluginId: "workspace-hub" },
-	{ id: "knowledge", label: () => m.nav_knowledge(), icon: BookOpen, pluginId: "knowledge-hub" },
-	{ id: "marketplace", label: () => m.nav_marketplace(), icon: Storefront },
+	{ id: "chat", label: () => m.nav_chat(), icon: ChatTeardropText, group: "primary" },
+	{ id: "inbox", label: () => m.nav_inbox(), icon: Tray, group: "primary" },
+	{
+		id: "workspace",
+		label: () => m.nav_workspace(),
+		icon: Kanban,
+		pluginId: "workspace-hub",
+		group: "secondary",
+	},
+	{
+		id: "knowledge",
+		label: () => m.nav_knowledge(),
+		icon: BookOpen,
+		pluginId: "knowledge-hub",
+		group: "secondary",
+	},
+	{
+		id: "automations",
+		label: () => m.nav_automations(),
+		icon: ClockClockwise,
+		group: "secondary",
+	},
+	{ id: "marketplace", label: () => m.nav_marketplace(), icon: Storefront, group: "secondary" },
 ];
 
-export function LeftRail({ enabledPlugins, sessionTtlHours, onResetSession }: LeftRailProps) {
+export function LeftRail({
+	enabledPlugins,
+	sessionTtlHours,
+	onResetSession,
+	inboxUnreadPassiveCount = 0,
+	inboxUnreadAlertCount = 0,
+	activeScheduleCount = 0,
+}: LeftRailProps) {
 	const {
 		surface,
 		setSurface,
@@ -160,51 +192,129 @@ export function LeftRail({ enabledPlugins, sessionTtlHours, onResetSession }: Le
 					</div>
 				)}
 				<div className="flex flex-col gap-0.5">
-					{NAV_ENTRIES.map((entry) => {
+					{NAV_ENTRIES.map((entry, idx) => {
 						const Icon = entry.icon;
 						const active = surface === entry.id;
 						const pluginOff = entry.pluginId ? !enabledPlugins.has(entry.pluginId) : false;
+						const isInbox = entry.id === "inbox";
+						const isAutomations = entry.id === "automations";
+						const hasAlerts = isInbox && inboxUnreadAlertCount > 0;
+						const hasPassiveUnread = isInbox && !hasAlerts && inboxUnreadPassiveCount > 0;
+						const showDivider = idx > 0 && NAV_ENTRIES[idx - 1]?.group !== entry.group;
+						const accessibleLabel = hasAlerts
+							? `${entry.label()} (${m.nav_inbox_unread_alert_aria({ count: inboxUnreadAlertCount })})`
+							: hasPassiveUnread
+								? `${entry.label()} (${m.nav_inbox_unread_passive_aria({ count: inboxUnreadPassiveCount })})`
+								: entry.label();
 						return (
-							<button
-								key={entry.id}
-								type="button"
-								aria-current={active ? "page" : undefined}
-								aria-label={entry.label()}
-								title={compact ? entry.label() : undefined}
-								onClick={() => handleSelectSurface(entry.id)}
-								className={`flex h-9 w-full cursor-pointer items-center rounded-[8px] text-[13.5px] font-medium transition-[background-color,color] duration-150 hover:bg-[var(--bg-surface-hover)] ${compact ? "justify-center px-0" : "gap-2.5 px-2.5"}`}
-								style={{
-									backgroundColor: active ? "var(--bg-surface-active)" : "transparent",
-									color: active
-										? "var(--ink-primary)"
-										: pluginOff
-											? "var(--ink-muted)"
-											: "var(--ink-secondary)",
-								}}
-							>
-								<Icon
-									size={16}
-									weight="regular"
-									aria-hidden="true"
-									style={{ color: active ? "var(--accent-primary)" : undefined, flexShrink: 0 }}
-								/>
-								{!compact && (
-									<>
-										<span className="min-w-0 flex-1 truncate text-left">{entry.label()}</span>
-										{pluginOff && (
+							<div key={entry.id} className="flex flex-col">
+								{showDivider && (
+									<div
+										aria-hidden="true"
+										className="my-1.5 h-px w-full"
+										style={{ backgroundColor: "var(--border-hairline)" }}
+									/>
+								)}
+								<button
+									type="button"
+									aria-current={active ? "page" : undefined}
+									aria-label={accessibleLabel}
+									title={compact ? accessibleLabel : undefined}
+									onClick={() => handleSelectSurface(entry.id)}
+									className={`relative flex h-9 w-full cursor-pointer items-center rounded-[8px] text-[13.5px] font-medium transition-[background-color,color] duration-150 hover:bg-[var(--bg-surface-hover)] ${compact ? "justify-center px-0" : "gap-2.5 px-2.5"}`}
+									style={{
+										backgroundColor: active ? "var(--bg-surface-active)" : "transparent",
+										color: active
+											? "var(--ink-primary)"
+											: pluginOff
+												? "var(--ink-muted)"
+												: "var(--ink-secondary)",
+									}}
+								>
+									<span className="relative inline-flex shrink-0 items-center justify-center">
+										<Icon
+											size={16}
+											weight="regular"
+											aria-hidden="true"
+											style={{ color: active ? "var(--accent-primary)" : undefined, flexShrink: 0 }}
+										/>
+										{compact && hasAlerts && (
 											<span
-												className="rounded-full px-1.5 py-0.5 text-[12px] leading-none"
+												aria-live="polite"
+												className="absolute -top-2 -right-2.5 inline-flex min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[12px] font-medium leading-[1.15] tabular-nums"
 												style={{
-													backgroundColor: "var(--bg-surface)",
-													color: "var(--ink-muted)",
+													backgroundColor: "var(--status-danger)",
+													color: "var(--accent-primary-ink)",
 												}}
 											>
-												{m.nav_plugin_disabled()}
+												{inboxUnreadAlertCount > 9 ? "9+" : inboxUnreadAlertCount}
 											</span>
 										)}
-									</>
-								)}
-							</button>
+										{compact && hasPassiveUnread && (
+											<span
+												aria-live="polite"
+												className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full"
+												style={{ backgroundColor: "var(--accent-primary)" }}
+											>
+												<span className="sr-only">
+													{m.nav_inbox_unread_passive_aria({ count: inboxUnreadPassiveCount })}
+												</span>
+											</span>
+										)}
+									</span>
+									{!compact && (
+										<>
+											<span className="min-w-0 flex-1 truncate text-left">{entry.label()}</span>
+											{hasAlerts && (
+												<span
+													aria-live="polite"
+													className="inline-flex min-w-[20px] shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[12px] font-medium leading-none tabular-nums"
+													style={{
+														backgroundColor: "var(--status-danger)",
+														color: "var(--accent-primary-ink)",
+													}}
+												>
+													{inboxUnreadAlertCount}
+												</span>
+											)}
+											{hasPassiveUnread && (
+												<span
+													aria-live="polite"
+													className="inline-flex shrink-0 items-center justify-center"
+												>
+													<span
+														aria-hidden="true"
+														className="h-2 w-2 rounded-full"
+														style={{ backgroundColor: "var(--accent-primary)" }}
+													/>
+													<span className="sr-only">
+														{m.nav_inbox_unread_passive_aria({ count: inboxUnreadPassiveCount })}
+													</span>
+												</span>
+											)}
+											{isAutomations && activeScheduleCount > 0 && (
+												<span
+													className="shrink-0 font-mono text-[12px] tabular-nums"
+													style={{ color: "var(--ink-muted)" }}
+												>
+													{activeScheduleCount}
+												</span>
+											)}
+											{pluginOff && (
+												<span
+													className="rounded-full px-1.5 py-0.5 text-[12px] leading-none"
+													style={{
+														backgroundColor: "var(--bg-surface)",
+														color: "var(--ink-muted)",
+													}}
+												>
+													{m.nav_plugin_disabled()}
+												</span>
+											)}
+										</>
+									)}
+								</button>
+							</div>
 						);
 					})}
 				</div>

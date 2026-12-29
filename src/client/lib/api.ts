@@ -1,7 +1,13 @@
 import type { PluginId } from "../../shared/constants";
 import type {
 	ChatAttachmentRef,
+	CreateScheduleInput,
 	DeleteUserPreview,
+	ExecutedActionReceipt,
+	InboxItem,
+	InboxItemKind,
+	InboxItemStatus,
+	JobRun,
 	KbDocument,
 	KbDocumentChunk,
 	KbDocumentStatus,
@@ -13,11 +19,14 @@ import type {
 	MemorySaveResponse,
 	PluginSummary,
 	RemoveUserMode,
+	ScheduledJob,
+	ScheduleTriggerType,
 	SessionInfo,
 	TaskPriority,
 	TaskStatus,
 	TaskWithDerived,
 	UndoResponse,
+	UpdateScheduleInput,
 	User,
 	WorkloadResponse,
 } from "../../shared/types";
@@ -363,4 +372,125 @@ export async function deleteChatAttachment(sessionId: string, fileId: string): P
 		`/api/chat/attachments/${encodeURIComponent(sessionId)}/${encodeURIComponent(fileId)}`,
 		{ method: "DELETE" },
 	);
+}
+
+// --- Scheduled Automations API ---
+
+export interface ScheduleRunResult {
+	status: "missing" | "deduplicated" | "completed" | "skipped" | "failed";
+	runId?: string;
+	inboxItemId?: string;
+	triggerType: ScheduleTriggerType;
+	summaryMarkdown?: string;
+	actions?: ExecutedActionReceipt[];
+	skipped?: boolean;
+	skipReason?: string | null;
+	errorCode?: string | null;
+	errorMessage?: string | null;
+	autoPaused?: boolean;
+}
+
+export async function fetchSchedules(): Promise<ScheduledJob[]> {
+	const data = await requestJson<{ ok: true; jobs: ScheduledJob[] }>("/api/schedules");
+	return data.jobs;
+}
+
+export async function createSchedule(input: CreateScheduleInput): Promise<ScheduledJob> {
+	const data = await requestJson<{ ok: true; job: ScheduledJob }>("/api/schedules", {
+		method: "POST",
+		body: JSON.stringify(input),
+	});
+	return data.job;
+}
+
+export async function fetchScheduleDetail(
+	id: string,
+): Promise<{ job: ScheduledJob; runs: JobRun[] }> {
+	const data = await requestJson<{ ok: true; job: ScheduledJob; runs: JobRun[] }>(
+		`/api/schedules/${encodeURIComponent(id)}`,
+	);
+	return { job: data.job, runs: data.runs };
+}
+
+export async function updateSchedule(
+	id: string,
+	patch: UpdateScheduleInput,
+): Promise<ScheduledJob> {
+	const data = await requestJson<{ ok: true; job: ScheduledJob }>(
+		`/api/schedules/${encodeURIComponent(id)}`,
+		{
+			method: "PATCH",
+			body: JSON.stringify(patch),
+		},
+	);
+	return data.job;
+}
+
+export async function deleteSchedule(id: string): Promise<string> {
+	const data = await requestJson<{ ok: true; id: string }>(
+		`/api/schedules/${encodeURIComponent(id)}`,
+		{ method: "DELETE" },
+	);
+	return data.id;
+}
+
+export async function runScheduleNow(id: string, dryRun = false): Promise<ScheduleRunResult> {
+	const data = await requestJson<{ ok: true; result: ScheduleRunResult }>(
+		`/api/schedules/${encodeURIComponent(id)}/run`,
+		{
+			method: "POST",
+			body: JSON.stringify({ dryRun }),
+		},
+	);
+	return data.result;
+}
+
+// --- Executive Inbox API ---
+
+export interface InboxQueryParams {
+	status?: InboxItemStatus | "all";
+	kind?: InboxItemKind | "all";
+	limit?: number;
+}
+
+export interface InboxListResponse {
+	items: InboxItem[];
+	counts: {
+		unreadPassive: number;
+		unreadAlert: number;
+	};
+}
+
+export async function fetchInboxItems(params: InboxQueryParams = {}): Promise<InboxListResponse> {
+	const qs = new URLSearchParams();
+	if (params.status) qs.set("status", params.status);
+	if (params.kind) qs.set("kind", params.kind);
+	if (params.limit !== undefined) qs.set("limit", String(params.limit));
+	const suffix = qs.toString() ? `?${qs.toString()}` : "";
+	const data = await requestJson<{
+		ok: true;
+		items: InboxItem[];
+		counts: { unreadPassive: number; unreadAlert: number };
+	}>(`/api/inbox${suffix}`);
+	return { items: data.items, counts: data.counts };
+}
+
+export async function updateInboxItemStatus(
+	id: string,
+	status: InboxItemStatus,
+): Promise<InboxItem> {
+	const data = await requestJson<{ ok: true; item: InboxItem }>(
+		`/api/inbox/${encodeURIComponent(id)}`,
+		{
+			method: "PATCH",
+			body: JSON.stringify({ status }),
+		},
+	);
+	return data.item;
+}
+
+export async function markAllInboxRead(): Promise<void> {
+	await requestJson<{ ok: true }>("/api/inbox/mark-all-read", {
+		method: "POST",
+	});
 }

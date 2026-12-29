@@ -1,6 +1,7 @@
 import {
 	BookOpen,
 	ChatTeardropText,
+	ClockClockwise,
 	Desktop,
 	Kanban,
 	MagnifyingGlass,
@@ -8,6 +9,7 @@ import {
 	Storefront,
 	Sun,
 	Translate,
+	Tray,
 } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toLocaleLower } from "../../../shared/i18n/format";
@@ -61,6 +63,13 @@ export function CommandPalette() {
 				run: () => setSurface("chat"),
 			},
 			{
+				id: "nav-inbox",
+				group: m.cmd_group_navigate(),
+				label: m.nav_inbox(),
+				icon: <Tray size={16} weight="regular" aria-hidden="true" />,
+				run: () => setSurface("inbox"),
+			},
+			{
 				id: "nav-workspace",
 				group: m.cmd_group_navigate(),
 				label: m.nav_workspace(),
@@ -73,6 +82,13 @@ export function CommandPalette() {
 				label: m.nav_knowledge(),
 				icon: <BookOpen size={16} weight="regular" aria-hidden="true" />,
 				run: () => setSurface("knowledge"),
+			},
+			{
+				id: "nav-automations",
+				group: m.cmd_group_navigate(),
+				label: m.nav_automations(),
+				icon: <ClockClockwise size={16} weight="regular" aria-hidden="true" />,
+				run: () => setSurface("automations"),
 			},
 			{
 				id: "nav-marketplace",

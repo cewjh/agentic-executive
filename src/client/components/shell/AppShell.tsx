@@ -11,6 +11,9 @@ export interface AppShellProps {
 	enabledPlugins: ReadonlySet<PluginId>;
 	sessionTtlHours?: number;
 	onResetSession?: () => Promise<void>;
+	inboxUnreadPassiveCount?: number;
+	inboxUnreadAlertCount?: number;
+	activeScheduleCount?: number;
 	sidePaneTitle: string;
 	sidePaneContent: ReactNode;
 	onSidePaneExpandFull: () => void;
@@ -22,6 +25,9 @@ export function AppShell({
 	enabledPlugins,
 	sessionTtlHours,
 	onResetSession,
+	inboxUnreadPassiveCount = 0,
+	inboxUnreadAlertCount = 0,
+	activeScheduleCount = 0,
 	sidePaneTitle,
 	sidePaneContent,
 	onSidePaneExpandFull,
@@ -39,6 +45,9 @@ export function AppShell({
 				enabledPlugins={enabledPlugins}
 				sessionTtlHours={sessionTtlHours}
 				onResetSession={onResetSession}
+				inboxUnreadPassiveCount={inboxUnreadPassiveCount}
+				inboxUnreadAlertCount={inboxUnreadAlertCount}
+				activeScheduleCount={activeScheduleCount}
 			/>
 			<main className="min-w-0 flex-1 overflow-y-auto">{children}</main>
 			<SplitSidePane title={sidePaneTitle} onExpandFull={onSidePaneExpandFull}>

@@ -1,35 +1,46 @@
 import { WarningCircle } from "@phosphor-icons/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+	MAX_ACTIVE_SCHEDULES_PER_WORKSPACE,
 	MAX_ATTACHMENTS_PER_TURN,
 	MAX_CHAT_MESSAGE_CHARS,
 	MAX_DOC_CHUNKS,
 	MAX_KB_TEXT_PDF_BYTES,
+	MAX_TOTAL_SCHEDULES_PER_WORKSPACE,
 	MAX_WORKSPACE_KB_DOCS,
 	MAX_WORKSPACE_KB_MEMORIES,
 	MAX_WORKSPACE_TASKS,
 	MAX_WORKSPACE_THREADS,
 	MAX_WORKSPACE_USERS,
+	MIN_SCHEDULE_INTERVAL_MINUTES,
 	type PluginId,
 	WORKSPACE_TTL_HOURS,
 } from "../shared/constants";
 import type {
+	CreateScheduleInput,
+	InboxItem,
+	InboxItemStatus,
 	KbDocument,
 	KbMemory,
 	KbMemoryKind,
 	PluginSummary,
 	RemoveUserMode,
+	ScheduledJob,
 	SessionInfo,
 	TaskStatus,
 	TaskWithDerived,
+	UpdateScheduleInput,
 	User,
 	WorkloadResponse,
+	WorkspaceHubState,
 	WorkspaceLimits,
 	WorkspaceQuota,
 } from "../shared/types";
 import { AppShell } from "./components/shell/AppShell";
 import { Button, EmptyState } from "./components/ui";
+import { AutomationsView } from "./features/automations/AutomationsView";
 import { ExecutiveChatView } from "./features/chat/ExecutiveChatView";
+import { InboxView } from "./features/inbox/InboxView";
 import { KnowledgeHubView } from "./features/knowledge/KnowledgeHubView";
 import { KnowledgeSourcePane } from "./features/knowledge/KnowledgeSourcePane";
 import { MarketplaceView } from "./features/marketplace/MarketplaceView";
@@ -37,30 +48,39 @@ import { MemberEditorDialog } from "./features/workspace/MemberEditorDialog";
 import { statusLabel, TaskEditorDialog } from "./features/workspace/TaskEditorDialog";
 import { WorkspaceCompactPane } from "./features/workspace/WorkspaceCompactPane";
 import { WorkspaceHubView } from "./features/workspace/WorkspaceHubView";
+import { EMPTY_WORKSPACE_HUB_STATE, WorkspaceHubSync } from "./hooks/useWorkspaceHub";
 import {
 	ApiError,
 	type CreateTaskPayload,
 	type CreateUserPayload,
 	createKbMemory,
+	createSchedule,
 	createTask,
 	createUser,
 	deleteKbDocument,
 	deleteKbMemory,
+	deleteSchedule,
 	deleteTask,
+	fetchInboxItems,
 	fetchKbDocuments,
 	fetchKbMemories,
 	fetchPlugins,
+	fetchSchedules,
 	fetchSession,
 	fetchTasks,
 	fetchUsers,
 	fetchWorkload,
+	markAllInboxRead,
 	removeUser,
 	resetSession,
 	resolveKbConflict,
+	runScheduleNow,
 	togglePlugin,
 	undoAuditAction,
 	undoKbAuditAction,
+	updateInboxItemStatus,
 	updateKbMemory,
+	updateSchedule,
 	updateTask,
 	updateUser,
 	uploadKbDocument,
@@ -80,6 +100,9 @@ const DEFAULT_LIMITS: WorkspaceLimits = {
 	maxThreads: MAX_WORKSPACE_THREADS,
 	maxMessageChars: MAX_CHAT_MESSAGE_CHARS,
 	maxAttachmentsPerTurn: MAX_ATTACHMENTS_PER_TURN,
+	maxActiveSchedules: MAX_ACTIVE_SCHEDULES_PER_WORKSPACE,
+	maxTotalSchedules: MAX_TOTAL_SCHEDULES_PER_WORKSPACE,
+	minScheduleIntervalMinutes: MIN_SCHEDULE_INTERVAL_MINUTES,
 };
 
 function readStoredThreadIds(workspaceId: string): string[] {
@@ -123,6 +146,27 @@ function mapApiErrorMessage(err: unknown, fallback: string, limits: WorkspaceLim
 				return m.workspace_user_limit_reached({ limit: limits.maxUsers });
 			case "DEMO_CAPACITY_REACHED":
 				return m.error_demo_capacity();
+			case "MAX_ACTIVE_SCHEDULES":
+			case "ACTIVE_SCHEDULE_LIMIT_REACHED":
+				return m.error_schedule_active_limit({
+					limit: limits.maxActiveSchedules ?? MAX_ACTIVE_SCHEDULES_PER_WORKSPACE,
+				});
+			case "MAX_TOTAL_SCHEDULES":
+			case "TOTAL_SCHEDULE_LIMIT_REACHED":
+				return m.error_schedule_total_limit({
+					limit: limits.maxTotalSchedules ?? MAX_TOTAL_SCHEDULES_PER_WORKSPACE,
+				});
+			case "DAILY_SCHEDULED_RUN_QUOTA":
+				return m.error_schedule_daily_quota();
+			case "INVALID_TIMEZONE":
+				return m.error_schedule_invalid_timezone();
+			case "ONCE_MUST_BE_FUTURE":
+			case "PAST_ONCE_TIME":
+				return m.error_schedule_past_once();
+			case "INVALID_CRON":
+				return m.error_schedule_invalid_cron();
+			case "SCHEDULE_HAS_NO_FUTURE_RUN":
+				return m.error_schedule_no_future_run();
 		}
 	}
 	return fallback;
@@ -142,6 +186,10 @@ export function App() {
 	const [workload, setWorkload] = useState<WorkloadResponse | null>(null);
 	const [kbDocuments, setKbDocuments] = useState<KbDocument[]>([]);
 	const [kbMemories, setKbMemories] = useState<KbMemory[]>([]);
+	const [schedules, setSchedules] = useState<ScheduledJob[]>([]);
+	const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
+	const [hubState, setHubState] = useState<WorkspaceHubState>(EMPTY_WORKSPACE_HUB_STATE);
+	const [hubConnected, setHubConnected] = useState(false);
 	const [activeIngests, setActiveIngests] = useState<
 		Array<{ workflowId: string; filename: string }>
 	>([]);
@@ -183,13 +231,38 @@ export function App() {
 		setKbMemories(nextMemories);
 	}, []);
 
+	const refreshScheduling = useCallback(async () => {
+		const [nextSchedules, nextInbox] = await Promise.all([
+			fetchSchedules(),
+			fetchInboxItems({ limit: 50 }),
+		]);
+		setSchedules(nextSchedules);
+		setInboxItems(nextInbox.items);
+	}, []);
+
+	const handleHubRevisionChange = useCallback(() => {
+		void Promise.all([refreshScheduling(), refreshWorkspace(), refreshKb()]).catch(() => {
+			// silent background sync refresh
+		});
+	}, [refreshScheduling, refreshWorkspace, refreshKb]);
+
+	const handleHubStateChange = useCallback((state: WorkspaceHubState, connected: boolean) => {
+		setHubState(state);
+		setHubConnected(connected);
+	}, []);
+
 	const refreshAll = useCallback(async () => {
 		setLoadError(false);
 		try {
 			// Bootstrap signed session cookie BEFORE parallel API calls to avoid first-visit race
 			const nextSession = await fetchSession();
 			setSession(nextSession);
-			const [nextPlugins] = await Promise.all([fetchPlugins(), refreshWorkspace(), refreshKb()]);
+			const [nextPlugins] = await Promise.all([
+				fetchPlugins(),
+				refreshWorkspace(),
+				refreshKb(),
+				refreshScheduling(),
+			]);
 			setPlugins(nextPlugins);
 		} catch (err) {
 			setLoadError(true);
@@ -200,7 +273,7 @@ export function App() {
 		} finally {
 			setLoading(false);
 		}
-	}, [refreshWorkspace, refreshKb, pushToast]);
+	}, [refreshWorkspace, refreshKb, refreshScheduling, pushToast]);
 
 	const handleResetSession = useCallback(async () => {
 		if (resettingSession) return;
@@ -215,8 +288,15 @@ export function App() {
 			setActiveIngests([]);
 			setPaneEditTask(null);
 			setPaneEditMember(null);
+			setHubState(EMPTY_WORKSPACE_HUB_STATE);
+			setHubConnected(false);
 			setSession(fresh);
-			const [nextPlugins] = await Promise.all([fetchPlugins(), refreshWorkspace(), refreshKb()]);
+			const [nextPlugins] = await Promise.all([
+				fetchPlugins(),
+				refreshWorkspace(),
+				refreshKb(),
+				refreshScheduling(),
+			]);
 			setPlugins(nextPlugins);
 			pushToast({ message: m.session_reset_done_toast(), tone: "safe" });
 		} catch (err) {
@@ -227,7 +307,15 @@ export function App() {
 		} finally {
 			setResettingSession(false);
 		}
-	}, [resettingSession, session?.workspaceId, refreshWorkspace, refreshKb, pushToast, limits]);
+	}, [
+		resettingSession,
+		session?.workspaceId,
+		refreshWorkspace,
+		refreshKb,
+		refreshScheduling,
+		pushToast,
+		limits,
+	]);
 
 	useEffect(() => {
 		void refreshAll();
@@ -242,6 +330,30 @@ export function App() {
 		() => plugins.filter((p) => p.enabled && p.availability.status === "ready").length,
 		[plugins],
 	);
+
+	const derivedBadges = useMemo(() => {
+		let unreadPassive = 0;
+		let unreadAlert = 0;
+		for (const item of inboxItems) {
+			if (item.status !== "unread") continue;
+			if (item.kind === "alert") {
+				unreadAlert += 1;
+			} else {
+				unreadPassive += 1;
+			}
+		}
+		const activeSchedules = schedules.filter((j) => j.status === "active").length;
+		return { unreadPassive, unreadAlert, activeSchedules };
+	}, [inboxItems, schedules]);
+
+	const useLiveHub = hubConnected && hubState.revision > 0;
+	const inboxUnreadPassiveCount = useLiveHub
+		? hubState.unreadPassiveCount
+		: derivedBadges.unreadPassive;
+	const inboxUnreadAlertCount = useLiveHub ? hubState.unreadAlertCount : derivedBadges.unreadAlert;
+	const activeScheduleCount = useLiveHub
+		? hubState.activeScheduleCount
+		: derivedBadges.activeSchedules;
 
 	const handleTogglePlugin = async (id: PluginId, enabled: boolean) => {
 		try {
@@ -508,6 +620,154 @@ export function App() {
 		}
 	};
 
+	const handleCreateSchedule = async (input: CreateScheduleInput) => {
+		try {
+			const job = await createSchedule(input);
+			await refreshScheduling();
+			pushToast({ message: m.auto_created_toast({ title: job.title }), tone: "safe" });
+		} catch (err) {
+			const msg = mapApiErrorMessage(err, m.common_error_generic(), limits);
+			pushToast({ message: msg, tone: "danger" });
+			throw new Error(msg);
+		}
+	};
+
+	const handleUpdateSchedule = async (id: string, patch: UpdateScheduleInput) => {
+		try {
+			const job = await updateSchedule(id, patch);
+			await refreshScheduling();
+			pushToast({ message: m.auto_updated_toast({ title: job.title }), tone: "safe" });
+		} catch (err) {
+			const msg = mapApiErrorMessage(err, m.common_error_generic(), limits);
+			pushToast({ message: msg, tone: "danger" });
+			throw new Error(msg);
+		}
+	};
+
+	const handleDeleteSchedule = async (job: ScheduledJob) => {
+		try {
+			await deleteSchedule(job.id);
+			await refreshScheduling();
+			pushToast({ message: m.auto_deleted_toast({ title: job.title }), tone: "warn" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.common_error_generic(), limits),
+				tone: "danger",
+			});
+		}
+	};
+
+	const handleToggleScheduleStatus = async (job: ScheduledJob) => {
+		if (job.status === "completed") return;
+		const nextStatus = job.status === "active" ? "paused" : "active";
+		try {
+			const updated = await updateSchedule(job.id, { status: nextStatus });
+			await refreshScheduling();
+			pushToast({
+				message:
+					updated.status === "active"
+						? m.auto_resumed_toast({ title: updated.title })
+						: m.auto_paused_toast({ title: updated.title }),
+				tone: "safe",
+			});
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.common_error_generic(), limits),
+				tone: "danger",
+			});
+		}
+	};
+
+	const handleRunScheduleNow = async (job: ScheduledJob) => {
+		try {
+			const result = await runScheduleNow(job.id, false);
+			await Promise.all([refreshScheduling(), refreshWorkspace(), refreshKb(), refreshSession()]);
+			if (result.status === "failed") {
+				pushToast({
+					message: m.auto_run_failed_toast({ title: job.title }),
+					tone: "danger",
+				});
+			} else if (result.skipped) {
+				pushToast({
+					message: m.auto_run_skipped_toast({ title: job.title }),
+					tone: "neutral",
+				});
+			} else {
+				pushToast({
+					message: m.auto_run_completed_toast({ title: job.title }),
+					tone: "safe",
+				});
+			}
+			return result;
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.auto_run_failed_toast({ title: job.title }), limits),
+				tone: "danger",
+			});
+			return null;
+		}
+	};
+
+	const handleDryRunSchedule = async (job: ScheduledJob) => {
+		try {
+			return await runScheduleNow(job.id, true);
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.auto_dry_run_failed(), limits),
+				tone: "danger",
+			});
+			return null;
+		}
+	};
+
+	const handleUpdateInboxStatus = async (id: string, status: InboxItemStatus) => {
+		try {
+			await updateInboxItemStatus(id, status);
+			await refreshScheduling();
+			if (status === "archived") {
+				pushToast({ message: m.inbox_archived_toast(), tone: "neutral" });
+			}
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.common_error_generic(), limits),
+				tone: "danger",
+			});
+		}
+	};
+
+	const handleMarkAllInboxRead = async () => {
+		try {
+			await markAllInboxRead();
+			await refreshScheduling();
+			pushToast({ message: m.inbox_all_read_toast(), tone: "safe" });
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.common_error_generic(), limits),
+				tone: "danger",
+			});
+		}
+	};
+
+	const handleUndoAudit = async (auditId: string, scope: "workspace" | "kb"): Promise<boolean> => {
+		try {
+			if (scope === "kb") {
+				await undoKbAuditAction(auditId);
+				await refreshKb();
+			} else {
+				await undoAuditAction(auditId);
+				await refreshWorkspace();
+			}
+			pushToast({ message: m.common_undone(), tone: "safe" });
+			return true;
+		} catch (err) {
+			pushToast({
+				message: mapApiErrorMessage(err, m.common_undo_failed(), limits),
+				tone: "danger",
+			});
+			return false;
+		}
+	};
+
 	const isKbPane = sidePane?.kind === "kb-doc" || sidePane?.kind === "kb-memory";
 	const sidePaneTitle =
 		sidePane?.kind === "task"
@@ -555,6 +815,33 @@ export function App() {
 		}
 		if (surface === "marketplace") {
 			return <MarketplaceView plugins={plugins} onToggle={handleTogglePlugin} />;
+		}
+		if (surface === "inbox") {
+			return (
+				<InboxView
+					items={inboxItems}
+					schedules={schedules}
+					onUpdateStatus={handleUpdateInboxStatus}
+					onMarkAllRead={handleMarkAllInboxRead}
+					onToggleScheduleStatus={handleToggleScheduleStatus}
+					onUndoAudit={handleUndoAudit}
+				/>
+			);
+		}
+		if (surface === "automations") {
+			return (
+				<AutomationsView
+					schedules={schedules}
+					maxActiveSchedules={limits.maxActiveSchedules ?? MAX_ACTIVE_SCHEDULES_PER_WORKSPACE}
+					minIntervalMinutes={limits.minScheduleIntervalMinutes ?? MIN_SCHEDULE_INTERVAL_MINUTES}
+					onCreate={handleCreateSchedule}
+					onUpdate={handleUpdateSchedule}
+					onDelete={handleDeleteSchedule}
+					onToggleStatus={handleToggleScheduleStatus}
+					onRunNow={handleRunScheduleNow}
+					onDryRun={handleDryRunSchedule}
+				/>
+			);
 		}
 		if (surface === "workspace") {
 			return (
@@ -613,27 +900,14 @@ export function App() {
 				memories={kbMemories}
 				documents={kbDocuments}
 				onRefreshData={async () => {
-					await Promise.all([refreshWorkspace(), refreshKb(), refreshSession()]);
+					await Promise.all([
+						refreshWorkspace(),
+						refreshKb(),
+						refreshScheduling(),
+						refreshSession(),
+					]);
 				}}
-				onUndoAudit={async (auditId, scope) => {
-					try {
-						if (scope === "kb") {
-							await undoKbAuditAction(auditId);
-							await refreshKb();
-						} else {
-							await undoAuditAction(auditId);
-							await refreshWorkspace();
-						}
-						pushToast({ message: m.common_undone(), tone: "safe" });
-						return true;
-					} catch (err) {
-						pushToast({
-							message: mapApiErrorMessage(err, m.common_undo_failed(), limits),
-							tone: "danger",
-						});
-						return false;
-					}
-				}}
+				onUndoAudit={handleUndoAudit}
 				onResolveConflict={async (id, resolution) => {
 					try {
 						await resolveKbConflict(id, resolution);
@@ -654,10 +928,21 @@ export function App() {
 
 	return (
 		<>
+			{session?.workspaceId && (
+				<WorkspaceHubSync
+					key={session.workspaceId}
+					workspaceId={session.workspaceId}
+					onStateChange={handleHubStateChange}
+					onRevisionChange={handleHubRevisionChange}
+				/>
+			)}
 			<AppShell
 				enabledPlugins={enabledPlugins}
 				sessionTtlHours={limits.ttlHours}
 				onResetSession={handleResetSession}
+				inboxUnreadPassiveCount={inboxUnreadPassiveCount}
+				inboxUnreadAlertCount={inboxUnreadAlertCount}
+				activeScheduleCount={activeScheduleCount}
 				sidePaneTitle={sidePaneTitle}
 				onSidePaneExpandFull={() => setSurface(isKbPane ? "knowledge" : "workspace")}
 				onUndoToast={(auditId, toastId) => void handleUndo(auditId, toastId)}

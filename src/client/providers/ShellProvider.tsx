@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
 
-export type AppSurface = "chat" | "workspace" | "knowledge" | "marketplace";
+export type AppSurface =
+	"chat" | "inbox" | "workspace" | "knowledge" | "automations" | "marketplace";
 
 export type SidePaneTarget =
 	| { kind: "task"; taskId: string }
@@ -35,6 +36,9 @@ interface ShellContextValue {
 	toasts: readonly ToastItem[];
 	pushToast: (toast: Omit<ToastItem, "id">) => void;
 	dismissToast: (id: string) => void;
+	pendingChatDraft: { text: string; id: string } | null;
+	openChatWithContext: (text: string) => void;
+	clearPendingChatDraft: () => void;
 }
 
 const ShellContext = createContext<ShellContextValue | null>(null);
@@ -53,6 +57,19 @@ export function ShellProvider({ children }: { children: ReactNode }) {
 	const [sidePane, setSidePane] = useState<SidePaneTarget>(null);
 	const [sidePaneWidth, setSidePaneWidthRaw] = useState(440);
 	const [toasts, setToasts] = useState<ToastItem[]>([]);
+	const [pendingChatDraft, setPendingChatDraft] = useState<{ text: string; id: string } | null>(
+		null,
+	);
+
+	const openChatWithContext = useCallback((text: string) => {
+		const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+		setPendingChatDraft({ text, id });
+		setSurface("chat");
+	}, []);
+
+	const clearPendingChatDraft = useCallback(() => {
+		setPendingChatDraft(null);
+	}, []);
 
 	const toggleRail = useCallback(() => setRailCollapsed((c) => !c), []);
 	const openSidePane = useCallback((target: NonNullable<SidePaneTarget>) => {
@@ -123,6 +140,9 @@ export function ShellProvider({ children }: { children: ReactNode }) {
 				toasts,
 				pushToast,
 				dismissToast,
+				pendingChatDraft,
+				openChatWithContext,
+				clearPendingChatDraft,
 			}}
 		>
 			{children}
