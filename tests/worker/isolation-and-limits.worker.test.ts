@@ -479,8 +479,9 @@ describe("Multi-tenant isolation, rate limits, quotas, security guards & TTL rea
 			expect(await missing.json()).toEqual({ ok: false, error: "session_required" });
 
 			const valid = await bootstrapSession();
-			const last = valid.cookie.at(-1) === "A" ? "B" : "A";
-			const tamperedCookie = `${valid.cookie.slice(0, -1)}${last}`;
+			// Flip 2nd-to-last char: 43rd base64url char holds 2 unused padding bits
+			const flipped = valid.cookie.at(-2) === "A" ? "B" : "A";
+			const tamperedCookie = `${valid.cookie.slice(0, -2)}${flipped}${valid.cookie.slice(-1)}`;
 			const tampered = await worker.fetch(
 				new Request("http://localhost/api/workspace/tasks", {
 					headers: { Cookie: tamperedCookie },

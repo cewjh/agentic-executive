@@ -142,9 +142,9 @@ describe("session security primitives", () => {
 		});
 		expect(await tamperedRes.json()).toEqual({ verified: null });
 
-		// Tampered signature is rejected
-		const lastChar = cookiePair.at(-1) === "A" ? "B" : "A";
-		const tamperedSig = `${cookiePair.slice(0, -1)}${lastChar}`;
+		// Tampered signature is rejected (flip 2nd-to-last char: 43rd base64url char holds 2 unused padding bits)
+		const flipped = cookiePair.at(-2) === "A" ? "B" : "A";
+		const tamperedSig = `${cookiePair.slice(0, -2)}${flipped}${cookiePair.slice(-1)}`;
 		const sigRes = await readVerifiedWorkspaceIdFromRequest(
 			new Request("https://demo.workers.dev/read", { headers: { cookie: tamperedSig } }),
 			env,
