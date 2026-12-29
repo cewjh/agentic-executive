@@ -301,6 +301,7 @@ export function App() {
 		const oldWsId = session?.workspaceId;
 		const threadIds = oldWsId ? readStoredThreadIds(oldWsId) : undefined;
 		setResettingSession(true);
+		markLocalSchedulingMutation();
 		try {
 			const fresh = await resetSession(threadIds);
 			if (oldWsId) {
@@ -331,6 +332,7 @@ export function App() {
 	}, [
 		resettingSession,
 		session?.workspaceId,
+		markLocalSchedulingMutation,
 		refreshWorkspace,
 		refreshKb,
 		refreshScheduling,
@@ -338,7 +340,11 @@ export function App() {
 		limits,
 	]);
 
+	const didInitialFetchRef = useRef(false);
+
 	useEffect(() => {
+		if (didInitialFetchRef.current) return;
+		didInitialFetchRef.current = true;
 		void refreshAll();
 	}, [refreshAll]);
 
