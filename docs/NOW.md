@@ -1,7 +1,7 @@
 # NOW — Current Workspace State
 
-- **Last updated:** 2026-12-29
-- **Current milestone:** **Plan `012` (Scheduling Reliability, Stream Error Clarity & Client Refetch Coalescing) COMPLETE locally** *(ready to push to `main` for auto-CD deploy; push requires user approval)* — Server-side `delayMinutes`/`localDateTime` resolution for one-shot schedules, schema `.describe()` hints (`read_only` default, interval/title alignment, `humanSchedule` reporting), `STREAM_INTERRUPTED` vs `TOOL_CALL_FAILED` notice split, coalesced chat refresh waves (with forced trailing rerun), and cookie-tamper flake fix (`6be0cff`).
+- **Last updated:** 2026-12-31
+- **Current milestone:** **Plan `013` (Harness Decision Brief Sync) COMPLETE** — `AGENTS.md` §3, `plan-feature`, and `orchestrate-work` synced with the global `repo-harness` templates: every architecture/technology (and costly, hard-to-reverse, data/security/visible-behavior) decision goes to the user as a **Decision Brief**; **Ruled Out** holds only user-rejected/deferred or hard-constraint-breaking options; Implementers stop and report when an approved decision cannot be carried out. Plan `012` is live on `main`.
 
 ## Completed Roadmap (Archived)
 1. **003:** [`003-scaffold-and-foundation.md`](./plans/archive/003-scaffold-and-foundation.md) — Scaffold, `src/shared/`, D1+FTS5, R2, Vectorize, AI Gateway, CI (`PASS`).
@@ -14,6 +14,7 @@
 8. **010:** [`010-hitl-bulk-approvals-and-agent-reliability.md`](./plans/archive/010-hitl-bulk-approvals-and-agent-reliability.md) — `BulkApprovalBar`, `workspace_bulk_create_members`, heterogeneous task updates, `memberSummary`, ERROR spans (`PASS`).
 9. **011:** [`011-scheduled-automations-and-inbox.md`](./plans/archive/011-scheduled-automations-and-inbox.md) — Migration `0005`, `WorkspaceHubAgent` DO (`v2`), `ScheduledJobWorkflow`, `Inbox` & `Automations` surfaces, 3 chat tools (`PASS`).
 10. **012:** [`012-scheduling-reliability-and-client-refetch.md`](./plans/archive/012-scheduling-reliability-and-client-refetch.md) — Server-side `delayMinutes`/`localDateTime` resolution, `.describe()` hints (`read_only` default, `humanSchedule` reporting), `STREAM_INTERRUPTED`, coalesced chat refresh (`PASS`).
+11. **013:** [`013-harness-decision-brief-sync.md`](./plans/archive/013-harness-decision-brief-sync.md) — Decision Brief approval protocol, narrowed Ruled Out, Implementer stop-and-report rule (docs-only, Blind Reviewer `PASS`).
 
 ## Verified Baselines
 - `verify:fast`: `29/29` test files (`189/189` tests — 22 unit, 7 worker), Biome `163` files / `0` errors/warnings, 3 `tsc` projects `0` errors, TR/EN Paraglide parity (`585` keys).
